@@ -41,6 +41,22 @@ export class TournamentsController {
     return this.tournamentsService.activeLeaderboard(course);
   }
 
+  // ---- Live Grouping (public screen for players) ----
+  @Get('live-grouping')
+  getLiveGrouping(@Query('course') course?: string) {
+    return this.tournamentsService.getLiveGrouping(course);
+  }
+
+  @Put('live-grouping')
+  setLiveGrouping(@Body() body: any) {
+    return this.tournamentsService.setLiveGrouping(body);
+  }
+
+  @Delete('live-grouping')
+  clearLiveGrouping(@Query('course') course?: string) {
+    return this.tournamentsService.clearLiveGrouping(course);
+  }
+
   /** Where every flight of the active tournament is (hole, progress, last activity). */
   @Get('active/tracker')
   activeTracker(@Query('course') course?: string) {
@@ -152,6 +168,16 @@ export class TournamentsController {
   @Get(':id/score-logs')
   scoreLogs(@Param('id') id: string, @Query('limit') limit?: string) {
     return this.tournamentsService.scoreLogs(id, limit ? Number(limit) || 200 : 200);
+  }
+
+  /** Tablet: set the flight's start hole before the first score (locked afterwards). */
+  @Put(':id/flights/:flight/start-hole')
+  setStartHole(
+    @Param('id') id: string,
+    @Param('flight') flight: string,
+    @Body('startHole') startHole: number,
+  ) {
+    return this.tournamentsService.setStartHole(id, flight, Number(startHole));
   }
 
   @Put(':id/scores')

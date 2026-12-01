@@ -199,6 +199,16 @@ const Sidebar = ({ sidebarOpen, setSidebarOpen }: SidebarProps) => {
               <div className="w-1.5 h-1.5 rounded-full bg-sky-400 group-hover:scale-150 transition-transform shadow-[0_0_8px_rgba(56,189,248,0.5)]"></div>
               Flight Tracker
             </Link>
+
+            <a 
+              href={`/live/grouping?course=${encodeURIComponent(localStorage.getItem('adminLocation') || '')}`}
+              target="_blank"
+              rel="noopener"
+              className="p-2.5 text-[11px] text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition-all font-bold tracking-wide flex items-center gap-3 group"
+            >
+              <div className="w-1.5 h-1.5 rounded-full bg-red-500 group-hover:scale-150 transition-transform shadow-[0_0_8px_rgba(239,68,68,0.5)]"></div>
+              Live Grouping ↗
+            </a>
           </div>
         </SidebarItem>
 

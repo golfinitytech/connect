@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import GroupingRulesEditor from '../components/GroupingRulesEditor';
+import LiveGroupingControl from '../components/LiveGroupingControl';
 import { assignFlight, autoGroup, sortedFlights, useGroupingRules } from '../lib/flightRules';
 import { 
   Trophy, 
@@ -505,6 +506,13 @@ const CreateTournament = () => {
                   warnings={players.length ? autoGroup(players, groupingRules).warnings : []}
                 />
 
+                <LiveGroupingControl
+                  course={tournamentInfo.course}
+                  tournamentName={tournamentInfo.name}
+                  groups={autoGroupPlayers(players).map((g) => ({ players: g }))}
+                  status="DRAFT"
+                />
+
                 {/* Group Categories Display */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
                   {flights.map((flight) => (
@@ -851,6 +859,16 @@ const CreateTournament = () => {
                     // Keep a copy in localStorage for immediate UI updates if needed, 
                     // but the primary source will now be the API.
                     localStorage.setItem('active_tournament', JSON.stringify(tournamentData));
+
+                    // If the groups were shown on the Live Grouping screen, mark them final there.
+                    if (localStorage.getItem(`live_grouping_on_${tournamentInfo.course}`) === '1') {
+                      api.put('/tournaments/live-grouping', {
+                        course: tournamentInfo.course,
+                        tournamentName: tournamentInfo.name || 'Tournament',
+                        status: 'FINAL',
+                        groups: groupsWithCodes.map((g: any, i: number) => ({ number: i + 1, flightType: g.flightType, players: g.players })),
+                      }, { silent: true }).catch(() => {});
+                    }
                     
                     // Clear existing sessions
                     Object.keys(localStorage).forEach(key => {

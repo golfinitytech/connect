@@ -25,6 +25,7 @@ import TournamentConfiguration from './pages/TournamentConfiguration';
 import TournamentRules from './pages/TournamentRules';
 import LiveScoreGroup from './pages/LiveScoreGroup';
 import FlightTracker from './pages/FlightTracker';
+import LiveGrouping from './pages/LiveGrouping';
 import TournamentPlayerSelection from './pages/TournamentPlayerSelection';
 import TournamentScorecard from './pages/TournamentScorecard';
 import LandingPage from './pages/LandingPage';
@@ -77,6 +78,8 @@ function App() {
       <GlobalProgressBar />
       <Routes>
         <Route path="/" element={<LandingPage />} />
+        {/* Public screen for players (share screen / TV), no admin UI */}
+        <Route path="/live/grouping" element={<LiveGrouping />} />
 
         <Route path="/portalakademik" element={<PortalLayout />}>
           <Route index element={<LoginPage />} />

@@ -4,10 +4,11 @@ import {
   DEFAULT_GROUPING_RULES,
   describeRules,
   MIX_RULE_LABEL,
+  SIZING_LABEL,
   sortedFlights,
   validateRules,
 } from '../lib/flightRules';
-import type { FlightRule, GroupingRules, MixRule } from '../lib/flightRules';
+import type { FlightRule, GroupingRules, MixRule, Sizing } from '../lib/flightRules';
 
 const input =
   'w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20';
@@ -127,6 +128,12 @@ const GroupingRulesEditor = ({
           </section>
 
           {/* Group size + mix rule */}
+          <label className="block space-y-2">
+            <span className="block text-xs font-black uppercase tracking-widest text-slate-500">Ukuran grup</span>
+            <select className={input} value={draft.sizing ?? 'total'} onChange={(e) => setDraft({ ...draft, sizing: e.target.value as Sizing })}>
+              {(Object.keys(SIZING_LABEL) as Sizing[]).map((k) => <option key={k} value={k}>{SIZING_LABEL[k]}</option>)}
+            </select>
+          </label>
           <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <label className="space-y-2">
               <span className="block text-xs font-black uppercase tracking-widest text-slate-500">Min pemain / grup</span>

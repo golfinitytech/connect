@@ -678,6 +678,84 @@ export class TournamentsService {
   }
 
   /** Caddie input. Rejected once the hole has been validated by the player. */
+  /**
+   * Sets a flight's start hole before scoring starts. Once the flight has any score the
+   * start hole is fixed (409 if a different one is requested).
+   */
+  async setStartHole(tournamentId: string, flightCode: string, startHole: number) {
+    await this.getWritableTournament(tournamentId);
+    if (!Number.isInteger(startHole) || startHole < 1 || startHole > 18) {
+      throw new BadRequestException('Start hole harus 1-18.');
+    }
+    const group = await this.prisma.tournamentGroup.findFirst({
+      where: { tournamentId, code: normalizeFlightCode(flightCode) },
+      select: { id: true, startHole: true, players: { select: { id: true } } },
+    });
+    if (!group) throw new NotFoundException('Nomor flight tidak ditemukan di turnamen ini.');
+    if (group.startHole === startHole) return { startHole };
+    const scored = await this.prisma.tournamentScore.count({
+      where: { playerId: { in: group.players.map((p) => p.id) } },
+    });
+    if (scored > 0) {
+      throw new ConflictException({
+        message: `Start hole sudah terkunci di hole ${group.startHole ?? '-'} karena skor sudah masuk.`,
+        code: 'START_HOLE_LOCKED',
+        startHole: group.startHole,
+      });
+    }
+    await this.prisma.tournamentGroup.update({ where: { id: group.id }, data: { startHole } });
+    return { startHole };
+  }
+
+  /** Live Grouping screen: what the admin is broadcasting for a course, else the active groups. */
+  async getLiveGrouping(course?: string) {
+    if (course) {
+      const live = await this.prisma.liveGrouping.findUnique({ where: { course } });
+      if (live) return live;
+    }
+    const t = await this.getActiveTournament(course);
+    if (!t) return null;
+    const groups = await this.prisma.tournamentGroup.findMany({
+      where: { tournamentId: t.id },
+      orderBy: [{ number: 'asc' }, { code: 'asc' }],
+      select: { number: true, code: true, flightType: true, players: { select: { name: true, handicap: true, flight: true }, orderBy: { code: 'asc' } } },
+    });
+    return {
+      course: t.course,
+      tournamentName: t.name,
+      status: 'FINAL',
+      groups: groups.map((g) => ({ number: g.number ?? Number(g.code), flightType: g.flightType, players: g.players })),
+      updatedAt: t.updatedAt,
+    };
+  }
+
+  async setLiveGrouping(body: { course?: string; tournamentName?: string; status?: string; groups?: unknown }) {
+    const course = (body.course ?? '').toString().trim();
+    if (!course) throw new BadRequestException('course wajib diisi.');
+    if (!Array.isArray(body.groups) || body.groups.length > 200) throw new BadRequestException('groups tidak valid.');
+    // Keep only what the public screen shows.
+    const groups = (body.groups as any[]).map((g, i) => ({
+      number: Number.isInteger(g?.number) ? g.number : i + 1,
+      flightType: String(g?.flightType ?? '').slice(0, 20),
+      players: (Array.isArray(g?.players) ? g.players : []).slice(0, 8).map((p: any) => ({
+        name: String(p?.name ?? '').slice(0, 80),
+        handicap: String(p?.handicap ?? '').slice(0, 5),
+        flight: String(p?.flight ?? '').slice(0, 5),
+      })),
+    }));
+    const data = {
+      tournamentName: String(body.tournamentName ?? 'Tournament').slice(0, 120),
+      status: body.status === 'FINAL' ? 'FINAL' : 'DRAFT',
+      groups,
+    };
+    return this.prisma.liveGrouping.upsert({ where: { course }, create: { course, ...data }, update: data });
+  }
+
+  async clearLiveGrouping(course?: string) {
+    if (course) await this.prisma.liveGrouping.deleteMany({ where: { course } });
+    return { ok: true };
+  }
+
   /** Score rows of a group's players, as `stateOf` for flightProgress(). */
   private async groupState(tx: Tx | PrismaService, playerIds: string[]) {
     const rows = await tx.tournamentScore.findMany({
@@ -737,11 +815,13 @@ export class TournamentsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const player = await this.playerInTournament(tx, tournamentId, dto.playerId);
-        const existing = await tx.tournamentScore.findUnique({
+        let existing = await tx.tournamentScore.findUnique({
           where: { playerId_hole: { playerId: player.id, hole: dto.hole } },
         });
+        // An NR set by the caddie (not the marshal) may be changed back to a score.
+        const revertingOut = !!existing?.isOut && !existing.editedByMarshal && !isOut && strokes !== null;
 
-        if (existing?.status === TournamentScoreStatus.VALIDATED) {
+        if (existing?.status === TournamentScoreStatus.VALIDATED && !revertingOut) {
           throw new ConflictException({
             message: 'Skor hole ini sudah dikonfirmasi player. Perubahan hanya bisa lewat marshal.',
             code: 'SCORE_LOCKED',
@@ -758,6 +838,32 @@ export class TournamentsService {
             code: 'VERSION_CONFLICT',
             current: existing,
           });
+        }
+
+        if (revertingOut) {
+          // The player is back in: drop every NR of this player so the remaining holes
+          // can be scored again (from this hole on, in play order).
+          const outs = await tx.tournamentScore.findMany({
+            where: { playerId: player.id, isOut: true, editedByMarshal: false },
+            select: { id: true, hole: true },
+          });
+          await tx.tournamentScore.deleteMany({ where: { id: { in: outs.map((o) => o.id) } } });
+          await tx.tournamentScoreLog.create({
+            data: {
+              tournamentId,
+              playerId: player.id,
+              playerName: player.name,
+              hole: dto.hole,
+              action: 'CLEAR_OUT',
+              oldIsOut: true,
+              newIsOut: false,
+              actorRole: 'caddie',
+              actorName: dto.actorName,
+              groupCode: player.group?.code ?? dto.groupCode,
+              reason: `NR dibatalkan (${outs.length} hole)`,
+            },
+          });
+          existing = null;
         }
 
         await this.assertHoleInSequence(tx, player, dto);

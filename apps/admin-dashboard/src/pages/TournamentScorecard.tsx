@@ -108,6 +108,12 @@ const TournamentScorecard = () => {
     currentScore: number | string | null;
   } | null>(null);
   const [marshalPassword, setMarshalPassword] = useState('');
+  // Start hole as recorded on the server: undefined = not loaded yet, null = not set.
+  const [serverStartHole, setServerStartHole] = useState<number | null | undefined>(undefined);
+  const [pickedStartHole, setPickedStartHole] = useState<number | null>(null);
+  // Leaving the flight (menu / finish early / back) needs the marshal PIN.
+  const [exitAction, setExitAction] = useState<null | 'menu' | 'finish'>(null);
+  const [exitPin, setExitPin] = useState('');
 
   // Fullscreen State
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -203,7 +209,9 @@ const TournamentScorecard = () => {
       if (Array.isArray(data.tournament?.pars)) setServerPars(data.tournament.pars);
       // Once the server has a start hole for this flight (first score, or set by admin), it wins.
       const serverStart = Number(data.flight?.startHole);
-      if (Number.isInteger(serverStart) && serverStart >= 1 && serverStart <= 18) setStartHoleNumber(serverStart);
+      const hasServerStart = data.flight?.startHole != null && Number.isInteger(serverStart) && serverStart >= 1 && serverStart <= 18;
+      if (hasServerStart) setStartHoleNumber(serverStart);
+      setServerStartHole(hasServerStart ? serverStart : null);
       const padded = padPlayers(data.players);
       setPlayers(padded);
       localStorage.setItem(`tournament_scores_${sess.flight}`, JSON.stringify(padded));
@@ -493,6 +501,69 @@ const TournamentScorecard = () => {
   const hasAnyProgress = activeRoster.some((p) => playOrder.some((h) => holeHasScore(p, h)));
   const isHoleLocked = (hole: number) => currentHole !== null && hole !== currentHole && !activeRoster.every((p) => holeDone(p, hole));
 
+  // ── Flight lock: once on a flight the tablet stays here ─────────────────────
+  const roundComplete = hasAnyProgress && currentHole === null;
+  const canLeaveFreely = roundComplete || !!tournamentInfo?.isFinished;
+
+  // Reached only when the round is done or the marshal PIN was verified: unlock the tablet.
+  const performExit = (action: 'menu' | 'finish') => {
+    localStorage.removeItem('tournament_session');
+    navigate(action === 'menu' ? '../mode-selection' : '..');
+  };
+
+  const requestExit = (action: 'menu' | 'finish') => {
+    if (canLeaveFreely) return performExit(action);
+    setExitPin('');
+    setExitAction(action);
+  };
+
+  const { run: confirmExit, pending: exitChecking } = useAsyncAction(async () => {
+    if (!session?.tournamentId || !exitAction) return;
+    try {
+      await api.post(`/tournaments/${session.tournamentId}/marshal/verify`, { marshalPin: exitPin });
+    } catch (err: any) {
+      showNotice(apiMessage(err, 'PIN Marshal salah!'), 'error');
+      setExitPin('');
+      return;
+    }
+    const action = exitAction;
+    setExitAction(null);
+    performExit(action);
+  });
+
+  // Block the browser/Android back button while on a flight.
+  useEffect(() => {
+    if (canLeaveFreely) return;
+    window.history.pushState({ flightLock: true }, '', window.location.href);
+    const onPop = () => {
+      window.history.pushState({ flightLock: true }, '', window.location.href);
+      showNotice('Flight terkunci. Keluar hanya dengan PIN marshal (tombol Menu).', 'error');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canLeaveFreely]);
+
+  // Start hole must be chosen (and saved on the server) before the first score.
+  const needsStartHole = serverStartHole === null && !hasAnyProgress;
+  const { run: saveStartHole, pending: savingStartHole } = useAsyncAction(async (hole: number) => {
+    if (!session?.tournamentId) return;
+    try {
+      const res = await api.put(`/tournaments/${session.tournamentId}/flights/${session.flight}/start-hole`, { startHole: hole });
+      const saved = Number(res.data?.startHole) || hole;
+      setStartHoleNumber(saved);
+      setServerStartHole(saved);
+      setActiveNine(saved <= 9 ? 'IN' : 'OUT');
+    } catch (err: any) {
+      const locked = Number(err?.response?.data?.startHole);
+      if (locked >= 1 && locked <= 18) {
+        setStartHoleNumber(locked);
+        setServerStartHole(locked);
+      }
+      showNotice(apiMessage(err, 'Gagal menyimpan start hole.'), 'error');
+    }
+  });
+
   // Follow the flight onto the next nine when it moves there.
   useEffect(() => {
     if (currentHole !== null) setActiveNine(nineOf(currentHole));
@@ -503,7 +574,28 @@ const TournamentScorecard = () => {
     if (savingCells.has(`${player.id}:${holeNum}`)) return; // previous save for this cell still running
 
     if (!hasAnyProgress && holeNum !== startHoleNumber) {
-      showNotice(`Start hole flight ini: ${startHoleNumber}. Kalau salah, ubah di pilihan START HOLE di atas.`, 'error');
+      showNotice(`Start hole flight ini: ${startHoleNumber}. Mulai isi skor dari hole ${startHoleNumber}.`, 'error');
+      return;
+    }
+
+    // NR set by the caddie can be changed back to a score (the server then clears all of
+    // this player's NR), starting from the hole where the player went out.
+    const tapped = cellOf(player, holeNum);
+    if (tapped.score === 'OUT' && !tapped.marshal) {
+      const firstOut = playOrder.find((h) => cellOf(player, h).score === 'OUT' && !cellOf(player, h).marshal);
+      if (holeNum !== firstOut) {
+        showNotice(`Untuk membatalkan NR ${player.name}, ubah mulai dari hole ${firstOut}.`, 'error');
+        return;
+      }
+      const idx = holeData[nineOf(holeNum)].findIndex((h) => h.num === holeNum);
+      setSelectedScoreData({
+        playerId: player.id,
+        playerName: player.name,
+        holeNumber: holeNum,
+        currentScore: 'OUT' as any,
+        parValue: holeData[nineOf(holeNum)][idx]?.par,
+      });
+      setIsScoreModalOpen(true);
       return;
     }
 
@@ -753,6 +845,81 @@ const TournamentScorecard = () => {
         </div>
       )}
       <LoadingOverlay show={approving} label="Mengonfirmasi skor..." />
+
+      {needsStartHole && (
+        <div className="fixed inset-0 z-[350] flex items-center justify-center bg-slate-900/85 backdrop-blur-md p-4" role="dialog" aria-modal="true" aria-label="Pilih start hole">
+          <div className="w-full max-w-xl rounded-[32px] bg-white p-8 shadow-2xl">
+            <h2 className="text-2xl font-black uppercase italic text-slate-800">Pilih Start Hole</h2>
+            <p className="mt-1 text-sm font-medium text-slate-500">
+              Flight {session.flight} mulai dari hole berapa? Setelah disimpan, start hole tidak bisa diubah dan skor diisi berurutan dari hole ini.
+            </p>
+            <div className="mt-6 grid grid-cols-6 gap-2">
+              {Array.from({ length: 18 }, (_, i) => i + 1).map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  disabled={savingStartHole}
+                  onClick={() => setPickedStartHole(h)}
+                  className={`h-14 rounded-2xl text-xl font-black transition-all ${pickedStartHole === h ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+                >
+                  {h}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={!pickedStartHole || savingStartHole}
+              onClick={() => pickedStartHole && saveStartHole(pickedStartHole)}
+              className="mt-6 w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-300 text-white font-black uppercase tracking-widest flex items-center justify-center gap-2"
+            >
+              {savingStartHole && <Spinner size={18} />}
+              {pickedStartHole ? `Mulai dari Hole ${pickedStartHole}` : 'Pilih hole dulu'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {exitAction && (
+        <div className="fixed inset-0 z-[360] flex items-center justify-center bg-slate-900/85 backdrop-blur-md p-4" role="dialog" aria-modal="true" aria-label="PIN marshal untuk keluar">
+          <div className="w-full max-w-sm rounded-[32px] bg-white p-8 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <Lock className="text-orange-500" size={22} />
+              <h2 className="text-xl font-black uppercase italic text-slate-800">Flight Terkunci</h2>
+            </div>
+            <p className="text-sm font-medium text-slate-500">
+              {exitAction === 'finish'
+                ? `Ronde belum selesai${currentHole ? ` (masih di hole ${currentHole})` : ''}. Akhiri ronde hanya dengan PIN marshal.`
+                : 'Keluar dari flight ini hanya bisa dengan PIN marshal.'}
+            </p>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              maxLength={4}
+              value={exitPin}
+              disabled={exitChecking}
+              onChange={(e) => setExitPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              onKeyDown={(e) => e.key === 'Enter' && exitPin.length === 4 && confirmExit()}
+              placeholder="PIN Marshal"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-4 text-center font-black tracking-[0.4em] text-slate-700 outline-none focus:border-orange-500"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <button type="button" disabled={exitChecking} onClick={() => setExitAction(null)} className="py-3 rounded-xl font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-40">
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={exitPin.length !== 4 || exitChecking}
+                onClick={confirmExit}
+                className="py-3 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white font-black flex items-center justify-center gap-2"
+              >
+                {exitChecking && <Spinner size={16} />}
+                Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Top Header */}
       <header className="bg-[#004741] text-white flex items-center justify-between px-6 py-3 shrink-0 shadow-lg relative z-10">
         <div className="flex items-center gap-8 h-full">
@@ -774,24 +941,9 @@ const TournamentScorecard = () => {
                </span>
                <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
                 <span className="bg-orange-600/20 text-orange-400 px-2 py-0.5 rounded border border-orange-500/20">START HOLE :</span>
-                <select
-                  value={startHoleNumber}
-                  disabled={hasAnyProgress}
-                  title={hasAnyProgress ? 'Start hole terkunci setelah skor pertama masuk' : 'Pilih start hole flight'}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (!Number.isFinite(next)) return;
-                    setStartHoleNumber(next);
-                    setActiveNine(next <= 9 ? 'IN' : 'OUT');
-                  }}
-                  className="h-7 px-2 rounded-lg bg-slate-900/40 border border-white/10 text-white text-[10px] font-black tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500/50"
-                >
-                  {Array.from({ length: 18 }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n} className="bg-slate-900 text-white">
-                      {n}
-                    </option>
-                  ))}
-                </select>
+                <span className="h-7 px-2.5 rounded-lg bg-slate-900/40 border border-white/10 text-white text-[11px] font-black tracking-widest flex items-center" title="Start hole dipilih sebelum mulai dan tidak bisa diubah">
+                  {serverStartHole === null && !hasAnyProgress ? '-' : startHoleNumber}
+                </span>
                </span>
              </div>
           </div>
@@ -1012,7 +1164,7 @@ const TournamentScorecard = () => {
       <footer className="h-20 bg-[#0f172a] text-white flex items-center justify-between px-8 shrink-0 border-t border-white/5 shadow-[0_-10px_30px_rgba(0,0,0,0.3)]">
         <div className="flex items-center gap-4 h-full">
           <button 
-            onClick={() => navigate('../mode-selection')}
+            onClick={() => requestExit('menu')}
             className="flex flex-col items-center gap-1.5 px-6 py-2 rounded-2xl hover:bg-white/5 transition-all group"
           >
             <Menu size={22} className="text-slate-400 group-hover:text-white transition-colors" />
@@ -1071,12 +1223,7 @@ const TournamentScorecard = () => {
           </div>
 
           <button 
-            onClick={() => {
-              // Clear tournament session explicitly
-              localStorage.removeItem('tournament_session');
-              // Navigate back to the home menu of the respective location
-              navigate('..');
-            }}
+            onClick={() => requestExit('finish')}
             className="bg-emerald-600 hover:bg-emerald-500 px-8 py-3 rounded-2xl font-black uppercase text-xs tracking-widest transition-all active:scale-95 shadow-lg shadow-emerald-600/20"
           >
             Selesai Ronde

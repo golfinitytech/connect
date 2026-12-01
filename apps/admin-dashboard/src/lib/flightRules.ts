@@ -23,10 +23,18 @@ export type FlightRule = {
  */
 export type MixRule = 'free' | 'noLoneHigher' | 'higherAtLeastLower';
 
+/**
+ * - total:       group count/sizes come from the total number of players (8 -> 4+4,
+ *                10 -> 4+3+3); flights from neighbouring pools are mixed when needed.
+ * - strictPools: pools are never mixed, so group sizes may be uneven (old behaviour).
+ */
+export type Sizing = 'total' | 'strictPools';
+
 export type GroupingRules = {
   flights: FlightRule[];
   minPerGroup: number;
   maxPerGroup: number;
+  sizing: Sizing;
   mixRule: MixRule;
   /** Players that must play together; each entry is a list of player names. */
   fixedGroups: string[][];
@@ -40,8 +48,14 @@ export const DEFAULT_GROUPING_RULES: GroupingRules = {
   ],
   minPerGroup: 2,
   maxPerGroup: 4,
+  sizing: 'total',
   mixRule: 'noLoneHigher',
   fixedGroups: [],
+};
+
+export const SIZING_LABEL: Record<Sizing, string> = {
+  total: 'Ikuti total pemain (8 pemain = 4+4; flight berdekatan boleh dicampur bila perlu)',
+  strictPools: 'Kelompok campur ketat (tidak pernah dicampur; ukuran grup bisa tidak rata)',
 };
 
 export const MIX_RULE_LABEL: Record<MixRule, string> = {
@@ -107,6 +121,9 @@ export function describeRules(rules: GroupingRules): string[] {
   });
   if (rules.mixRule !== 'free') lines.push(MIX_RULE_LABEL[rules.mixRule]);
   lines.push(`Minimal ${rules.minPerGroup} & maksimal ${rules.maxPerGroup} pemain per grup`);
+  lines.push(rules.sizing === 'total'
+    ? 'Ukuran grup mengikuti total pemain (contoh 8 pemain = 4+4)'
+    : 'Kelompok campur ketat: ukuran grup bisa tidak rata');
   if (rules.fixedGroups.length) lines.push(`${rules.fixedGroups.length} grup tetap (pemain wajib satu grup)`);
   return lines;
 }
@@ -167,45 +184,29 @@ export function autoGroup<P extends { name?: string; handicap?: unknown }>(
     if (picked.length) groups.push(picked);
   });
 
-  // 2. Each pool of mixable flights is grouped separately.
-  const poolIds = [...new Set(order.map((f) => f.pool))].sort((a, b) => a - b);
-  for (const poolId of poolIds) {
-    const flightIds = order.filter((f) => f.pool === poolId).map((f) => f.id);
-    // Higher-handicap flights first keeps them together, which avoids lone players.
-    const members = pool
-      .filter((p) => flightIds.includes(p.flight))
-      .sort((a, b) => flightIds.indexOf(b.flight) - flightIds.indexOf(a.flight));
-    if (!members.length) continue;
-    const label = order.filter((f) => f.pool === poolId).map((f) => f.label).join(' & ');
+  const flightIdx = (id: string) => order.findIndex((f) => f.id === id);
+  const poolOf = (id: string) => order.find((f) => f.id === id)?.pool ?? 0;
+  const labelOf = (g: { flight: string }[]) => [...new Set(g.map((p) => p.flight))].join('+');
 
-    const poolGroups: typeof groups = [];
-    let cursor = 0;
-    for (const size of splitSizes(members.length, rules.maxPerGroup)) {
-      poolGroups.push(members.slice(cursor, cursor + size));
-      cursor += size;
-    }
-    if (members.length < rules.minPerGroup) {
-      warnings.push(`${label}: hanya ${members.length} pemain, kurang dari minimal ${rules.minPerGroup} per grup.`);
-    }
-
-    // 3. Repair mix-rule violations by swapping players between groups of this pool.
+  /** Swap players between groups until no group breaks the mix rule (best effort). */
+  const repair = (gs: typeof groups, canSwap: (a: string, b: string) => boolean) => {
     for (let pass = 0; pass < 6; pass++) {
       let changed = false;
-      for (let gi = 0; gi < poolGroups.length; gi++) {
-        const g = poolGroups[gi];
-        if (!violatesMixRule(g, rules)) continue;
-        outer: for (let hi = 0; hi < poolGroups.length; hi++) {
+      for (let gi = 0; gi < gs.length; gi++) {
+        if (!violatesMixRule(gs[gi], rules)) continue;
+        outer: for (let hi = 0; hi < gs.length; hi++) {
           if (hi === gi) continue;
-          const h = poolGroups[hi];
+          const g = gs[gi];
+          const h = gs[hi];
           for (let x = 0; x < g.length; x++) {
             for (let y = 0; y < h.length; y++) {
-              if (g[x].flight === h[y].flight) continue;
+              if (g[x].flight === h[y].flight || !canSwap(g[x].flight, h[y].flight)) continue;
               const g2 = [...g];
               const h2 = [...h];
               [g2[x], h2[y]] = [h2[y], g2[x]];
               if (!violatesMixRule(g2, rules) && !violatesMixRule(h2, rules)) {
-                poolGroups[gi] = g2;
-                poolGroups[hi] = h2;
+                gs[gi] = g2;
+                gs[hi] = h2;
                 changed = true;
                 break outer;
               }
@@ -215,9 +216,61 @@ export function autoGroup<P extends { name?: string; handicap?: unknown }>(
       }
       if (!changed) break;
     }
+  };
+
+  if (rules.sizing === 'total') {
+    // 2a. Sizes from the total; players ordered by pool then flight so that only
+    //     neighbouring flights end up sharing a group at the boundaries.
+    const sorted = [...pool].sort(
+      (a, b) => poolOf(a.flight) - poolOf(b.flight) || flightIdx(a.flight) - flightIdx(b.flight),
+    );
+    const gs: typeof groups = [];
+    let cursor = 0;
+    for (const size of splitSizes(sorted.length, rules.maxPerGroup)) {
+      gs.push(sorted.slice(cursor, cursor + size));
+      cursor += size;
+    }
+    if (sorted.length && sorted.length < rules.minPerGroup) {
+      warnings.push(`Hanya ${sorted.length} pemain, kurang dari minimal ${rules.minPerGroup} per grup.`);
+    }
+    // Only swap within a pool, so repairs never add more cross-pool mixing.
+    repair(gs, (a, b) => poolOf(a) === poolOf(b));
+    gs.forEach((g, i) => {
+      const n = groups.length + i + 1;
+      if (new Set(g.map((p) => poolOf(p.flight))).size > 1) {
+        // Forced by the player count; the composition rule can't always hold here.
+        warnings.push(`Grup ${n} (${labelOf(g)}) mencampur kelompok flight agar ukuran grup sesuai total pemain.`);
+      } else if (violatesMixRule(g, rules)) {
+        warnings.push(`Grup ${n} (${labelOf(g)}) melanggar aturan komposisi; atur manual bila perlu.`);
+      }
+    });
+    groups.push(...gs);
+    return { groups, warnings };
+  }
+
+  // 2b. strictPools: each pool of mixable flights is grouped separately.
+  const poolIds = [...new Set(order.map((f) => f.pool))].sort((a, b) => a - b);
+  for (const poolId of poolIds) {
+    const flightIds = order.filter((f) => f.pool === poolId).map((f) => f.id);
+    // Higher-handicap flights first keeps them together, which avoids lone players.
+    const members = pool
+      .filter((p) => flightIds.includes(p.flight))
+      .sort((a, b) => flightIds.indexOf(b.flight) - flightIds.indexOf(a.flight));
+    if (!members.length) continue;
+    const label = order.filter((f) => f.pool === poolId).map((f) => f.label).join(' & ');
+    const poolGroups: typeof groups = [];
+    let cursor = 0;
+    for (const size of splitSizes(members.length, rules.maxPerGroup)) {
+      poolGroups.push(members.slice(cursor, cursor + size));
+      cursor += size;
+    }
+    if (members.length < rules.minPerGroup) {
+      warnings.push(`${label}: hanya ${members.length} pemain, kurang dari minimal ${rules.minPerGroup} per grup.`);
+    }
+    repair(poolGroups, () => true);
     poolGroups.forEach((g, i) => {
       if (violatesMixRule(g, rules)) {
-        warnings.push(`${label} grup ${i + 1} (${g.map((p) => p.flight).join('+')}) melanggar aturan komposisi; atur manual bila perlu.`);
+        warnings.push(`${label} grup ${i + 1} (${labelOf(g)}) melanggar aturan komposisi; atur manual bila perlu.`);
       }
     });
     groups.push(...poolGroups);

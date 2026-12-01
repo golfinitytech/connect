@@ -689,3 +689,13 @@ model AcademyFeedback {
 
   @@index([createdAt])
 }
+
+/// What the public "Live Grouping" screen shows for a course: the groups the admin
+/// is generating (DRAFT) or has activated (FINAL). One row per course.
+model LiveGrouping {
+  course         String   @id
+  tournamentName String
+  status         String // DRAFT | FINAL
+  groups         Json
+  updatedAt      DateTime @updatedAt
+}

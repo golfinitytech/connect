@@ -160,6 +160,19 @@ const TournamentPlayerSelection = () => {
     }
   };
 
+  // Flight lock: a tablet that is on a flight goes straight back to its scorecard; switching
+  // flights needs the marshal PIN from the scorecard's Menu.
+  useEffect(() => {
+    if (isMarshall || isMarshallScore) return;
+    try {
+      const sess = JSON.parse(localStorage.getItem('tournament_session') || 'null');
+      if (sess?.tournamentId && sess?.flight) navigate('../tournament-mode/scorecard', { replace: true });
+    } catch {
+      /* corrupt session: stay on the selection page */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Re-open the remembered tournament automatically (same tablet, next flight).
   useEffect(() => {
     if (!isMarshall && tournamentCode && /^\d{3}$/.test(tournamentCode)) {

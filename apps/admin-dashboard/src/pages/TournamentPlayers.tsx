@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { LoadingOverlay, PageLoader, Spinner } from '../components/ui/Loading';
 import { assignFlight, autoGroup, sortedFlights, useGroupingRules } from '../lib/flightRules';
+import LiveGroupingControl from '../components/LiveGroupingControl';
 import { QRCodeCanvas } from 'qrcode.react';
 import { 
   Users, 
@@ -1189,6 +1190,14 @@ const TournamentPlayers = () => {
                     <p className="text-slate-500 text-[10px] font-black uppercase tracking-[0.2em] mt-2">
                       Klik salah satu group untuk melihat detail pemain per group
                     </p>
+                    <div className="mt-4">
+                      <LiveGroupingControl
+                        course={tournamentInfo?.course || currentAdminLocation}
+                        tournamentName={tournamentInfo?.name || importTournamentInfo.name}
+                        groups={flightGroups}
+                        status={isGroupsLocked ? 'FINAL' : 'DRAFT'}
+                      />
+                    </div>
                   </div>
                   <div className="flex items-center gap-3">
                     {!isGroupsLocked && (
