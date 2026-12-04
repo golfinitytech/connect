@@ -92,8 +92,30 @@ const CreateTournament = () => {
     }));
   };
 
+  // After adding a row, focus its name field and bring it into view (no scrolling back up).
+  const focusPlayerRef = useRef<number | null>(null);
   const addPlayer = () => {
-    setPlayers([...players, { id: Date.now(), name: '', dob: '', shirtSize: 'L', phone: '', email: '', handicap: '' }]);
+    const id = Date.now();
+    focusPlayerRef.current = id;
+    setPlayers([...players, { id, name: '', dob: '', shirtSize: 'L', phone: '', email: '', handicap: '' }]);
+  };
+  const focusPlayerName = (id: number) => {
+    const el = document.querySelector<HTMLInputElement>(`input[data-player-name="${id}"]`);
+    if (!el) return;
+    el.focus();
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  useEffect(() => {
+    if (focusPlayerRef.current == null) return;
+    focusPlayerName(focusPlayerRef.current);
+    focusPlayerRef.current = null;
+  }, [players]);
+  // Enter: next row's name, or a new row when on the last row.
+  const handlePlayerRowKeyDown = (e: React.KeyboardEvent, index: number) => {
+    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    if (index === players.length - 1) addPlayer();
+    else focusPlayerName(players[index + 1].id);
   };
 
   const removePlayer = (id: number) => {
@@ -416,12 +438,13 @@ const CreateTournament = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-50">
                   {players.map((player, index) => (
-                    <tr key={player.id} className="group hover:bg-slate-50/50 transition-colors">
+                    <tr key={player.id} onKeyDown={(e) => handlePlayerRowKeyDown(e, index)} className="group hover:bg-slate-50/50 transition-colors">
                       <td className="px-10 py-6 text-slate-300 font-black text-lg italic">{index + 1}</td>
                       <td className="px-10 py-6">
                         <input 
                           type="text" 
                           value={player.name}
+                          data-player-name={player.id}
                           onChange={(e) => updatePlayer(player.id, 'name', e.target.value)}
                           placeholder="Player Name"
                           className="bg-transparent border-b-2 border-transparent focus:border-blue-500 outline-none w-full font-black text-slate-800 uppercase italic tracking-tight transition-all placeholder:text-slate-200"
@@ -487,6 +510,18 @@ const CreateTournament = () => {
                   ))}
                 </tbody>
               </table>
+              <div className="p-6 border-t border-slate-100 bg-slate-50/30">
+                <button
+                  type="button"
+                  onClick={addPlayer}
+                  className="w-full py-4 rounded-2xl border-2 border-dashed border-blue-200 bg-white hover:bg-blue-50 hover:border-blue-400 text-blue-600 font-black text-xs uppercase tracking-[0.2em] flex items-center justify-center gap-3 transition-all active:scale-[0.99]"
+                >
+                  <Plus size={18} /> Tambah Pemain
+                </button>
+                <p className="mt-2 text-center text-[11px] font-medium text-slate-400">
+                  {players.length} pemain · Tekan <kbd className="px-1.5 py-0.5 rounded border border-slate-200 bg-white font-bold text-slate-500">Enter</kbd> di baris terakhir untuk menambah pemain baru
+                </p>
+              </div>
             </div>
           </div>
         )}
