@@ -638,7 +638,7 @@ export class TournamentsService {
     });
 
     return {
-      tournament: { id: t.id, name: t.name, code: t.code, course: t.course, isFinished: !!t.finishedAt },
+      tournament: { id: t.id, name: t.name, code: t.code, course: t.course, teeTime: t.teeTime, isFinished: !!t.finishedAt },
       pars: resolvePars(t.pars),
       flights,
       generatedAt: new Date(),
@@ -725,11 +725,12 @@ export class TournamentsService {
       tournamentName: t.name,
       status: 'FINAL',
       groups: groups.map((g) => ({ number: g.number ?? Number(g.code), flightType: g.flightType, players: g.players })),
+      revealed: -1,
       updatedAt: t.updatedAt,
     };
   }
 
-  async setLiveGrouping(body: { course?: string; tournamentName?: string; status?: string; groups?: unknown }) {
+  async setLiveGrouping(body: { course?: string; tournamentName?: string; status?: string; groups?: unknown; revealed?: unknown }) {
     const course = (body.course ?? '').toString().trim();
     if (!course) throw new BadRequestException('course wajib diisi.');
     if (!Array.isArray(body.groups) || body.groups.length > 200) throw new BadRequestException('groups tidak valid.');
@@ -743,10 +744,14 @@ export class TournamentsService {
         flight: String(p?.flight ?? '').slice(0, 5),
       })),
     }));
+    // `revealed` omitted = keep what the screen already shows.
+    const revealed =
+      body.revealed === undefined ? undefined : Math.max(-1, Math.min(groups.length, Math.trunc(Number(body.revealed)) || 0));
     const data = {
       tournamentName: String(body.tournamentName ?? 'Tournament').slice(0, 120),
       status: body.status === 'FINAL' ? 'FINAL' : 'DRAFT',
       groups,
+      ...(revealed !== undefined ? { revealed } : {}),
     };
     return this.prisma.liveGrouping.upsert({ where: { course }, create: { course, ...data }, update: data });
   }
@@ -815,13 +820,17 @@ export class TournamentsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const player = await this.playerInTournament(tx, tournamentId, dto.playerId);
-        let existing = await tx.tournamentScore.findUnique({
+        const existing = await tx.tournamentScore.findUnique({
           where: { playerId_hole: { playerId: player.id, hole: dto.hole } },
         });
-        // An NR set by the caddie (not the marshal) may be changed back to a score.
-        const revertingOut = !!existing?.isOut && !existing.editedByMarshal && !isOut && strokes !== null;
-
-        if (existing?.status === TournamentScoreStatus.VALIDATED && !revertingOut) {
+        if (existing?.isOut) {
+          throw new ConflictException({
+            message: 'Pemain ini NR. Mengaktifkan lagi harus lewat otorisasi marshal.',
+            code: 'NR_NEEDS_MARSHAL',
+            current: existing,
+          });
+        }
+        if (existing?.status === TournamentScoreStatus.VALIDATED) {
           throw new ConflictException({
             message: 'Skor hole ini sudah dikonfirmasi player. Perubahan hanya bisa lewat marshal.',
             code: 'SCORE_LOCKED',
@@ -838,32 +847,6 @@ export class TournamentsService {
             code: 'VERSION_CONFLICT',
             current: existing,
           });
-        }
-
-        if (revertingOut) {
-          // The player is back in: drop every NR of this player so the remaining holes
-          // can be scored again (from this hole on, in play order).
-          const outs = await tx.tournamentScore.findMany({
-            where: { playerId: player.id, isOut: true, editedByMarshal: false },
-            select: { id: true, hole: true },
-          });
-          await tx.tournamentScore.deleteMany({ where: { id: { in: outs.map((o) => o.id) } } });
-          await tx.tournamentScoreLog.create({
-            data: {
-              tournamentId,
-              playerId: player.id,
-              playerName: player.name,
-              hole: dto.hole,
-              action: 'CLEAR_OUT',
-              oldIsOut: true,
-              newIsOut: false,
-              actorRole: 'caddie',
-              actorName: dto.actorName,
-              groupCode: player.group?.code ?? dto.groupCode,
-              reason: `NR dibatalkan (${outs.length} hole)`,
-            },
-          });
-          existing = null;
         }
 
         await this.assertHoleInSequence(tx, player, dto);
@@ -1051,6 +1034,55 @@ export class TournamentsService {
       const existing = await tx.tournamentScore.findUnique({
         where: { playerId_hole: { playerId: player.id, hole: dto.hole } },
       });
+      const actor = dto.actorName ? `Marshal ${dto.actorName}` : 'Marshal';
+
+      if (existing?.isOut && !isOut) {
+        // Marshal reactivates an NR player: clear every NR of this player so the
+        // remaining holes can be scored again.
+        const cleared = await tx.tournamentScore.deleteMany({
+          where: { playerId: player.id, isOut: true, hole: { not: dto.hole } },
+        });
+        await tx.tournamentScoreLog.create({
+          data: {
+            tournamentId,
+            playerId: player.id,
+            playerName: player.name,
+            hole: dto.hole,
+            action: 'CLEAR_OUT',
+            oldIsOut: true,
+            newIsOut: false,
+            actorRole: 'marshal',
+            actorName: dto.actorName,
+            groupCode: player.group?.code ?? dto.groupCode,
+            reason: `NR dibatalkan marshal (${cleared.count + 1} hole)`,
+          },
+        });
+      }
+      if (isOut) {
+        // OUT is for the rest of the round: fill the player's empty holes with NR.
+        const have = new Set(
+          (await tx.tournamentScore.findMany({ where: { playerId: player.id }, select: { hole: true } })).map((r) => r.hole),
+        );
+        const now = new Date();
+        const missing = Array.from({ length: 18 }, (_, i) => i + 1).filter((h) => h !== dto.hole && !have.has(h));
+        if (missing.length) {
+          await tx.tournamentScore.createMany({
+            data: missing.map((h) => ({
+              tournamentId,
+              playerId: player.id,
+              hole: h,
+              strokes: null,
+              isOut: true,
+              status: TournamentScoreStatus.VALIDATED,
+              editedByMarshal: true,
+              enteredBy: actor,
+              validatedAt: now,
+              validatedBy: actor,
+            })),
+          });
+        }
+      }
+
       const data = {
         strokes,
         isOut,

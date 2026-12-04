@@ -697,5 +697,7 @@ model LiveGrouping {
   tournamentName String
   status         String // DRAFT | FINAL
   groups         Json
+  /// How many flights the screen shows (reveal one by one); -1 = all.
+  revealed       Int      @default(-1)
   updatedAt      DateTime @updatedAt
 }

@@ -191,7 +191,25 @@ const CreateTournament = () => {
     </div>
   );
 
-  const autoGroupPlayers = (playersList: any[]) => autoGroup(playersList, groupingRules).groups;
+  // Groups are drawn only when the admin presses "Grouping" (so the draw can be shown live).
+  // Players in the same flight are shuffled first, so each draw is a fresh, fair draw.
+  const [autoGroups, setAutoGroups] = useState<any[][] | null>(null);
+  const [drawWarnings, setDrawWarnings] = useState<string[]>([]);
+  useEffect(() => {
+    setAutoGroups(null); // players or rules changed -> previous draw no longer valid
+    setDrawWarnings([]);
+  }, [players, groupingRules]);
+  const runGrouping = () => {
+    const shuffled = [...players.filter((p: any) => (p.name || '').trim())];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    const draw = autoGroup(shuffled, groupingRules);
+    setAutoGroups(draw.groups);
+    setDrawWarnings(draw.warnings);
+  };
+  const currentGroups: any[][] = groupingMode === 'auto' ? autoGroups ?? [] : manualGroups.map((g) => g.players);
 
   return (
     <div className="min-h-screen bg-slate-50/50 text-slate-900 p-8 font-sans">
@@ -212,7 +230,13 @@ const CreateTournament = () => {
           </div>
           {step === 3 && (
             <button 
-              onClick={() => setShowSummaryModal(true)}
+              onClick={() => {
+                if (groupingMode === 'auto' && !autoGroups) {
+                  alert('Tekan tombol "Grouping" dulu untuk membuat flight.');
+                  return;
+                }
+                setShowSummaryModal(true);
+              }}
               className="bg-emerald-600 hover:bg-emerald-500 px-8 py-4 rounded-2xl font-black uppercase tracking-widest flex items-center gap-3 transition-all shadow-xl shadow-emerald-600/20 active:scale-95 text-white"
             >
               <Save size={20} />
@@ -503,15 +527,49 @@ const CreateTournament = () => {
                 <GroupingRulesEditor
                   rules={groupingRules}
                   onChange={setGroupingRules}
-                  warnings={players.length ? autoGroup(players, groupingRules).warnings : []}
+                  warnings={drawWarnings}
                 />
 
-                <LiveGroupingControl
-                  course={tournamentInfo.course}
-                  tournamentName={tournamentInfo.name}
-                  groups={autoGroupPlayers(players).map((g) => ({ players: g }))}
-                  status="DRAFT"
-                />
+                {/* Draw */}
+                <div className="bg-white border border-slate-200 rounded-[32px] p-8 shadow-sm space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-xl font-black uppercase italic tracking-widest text-slate-800">Grouping</h2>
+                      <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">
+                        {autoGroups ? `${autoGroups.length} flight terbentuk dari ${autoGroups.flat().length} pemain` : 'Belum ada flight. Tekan Grouping untuk mengundi.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={runGrouping}
+                      disabled={players.filter((p: any) => (p.name || '').trim()).length === 0}
+                      className="px-8 py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-sm font-black uppercase tracking-widest shadow-lg shadow-blue-600/20 active:scale-95"
+                    >
+                      {autoGroups ? 'Grouping Ulang (acak)' : 'Grouping'}
+                    </button>
+                  </div>
+                  <LiveGroupingControl
+                    course={tournamentInfo.course}
+                    tournamentName={tournamentInfo.name}
+                    groups={(autoGroups ?? []).map((g) => ({ players: g }))}
+                    status="DRAFT"
+                  />
+                  {autoGroups && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {autoGroups.map((g, i) => (
+                        <div key={i} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                          <p className="text-xs font-black uppercase tracking-widest text-blue-600 mb-2">Flight {i + 1}</p>
+                          {g.map((p: any) => (
+                            <div key={p.id ?? p.name} className="flex items-center justify-between text-xs font-bold text-slate-700 py-0.5">
+                              <span className="truncate">{p.name}</span>
+                              <span className="text-[10px] text-slate-400 shrink-0 ml-2">HCP {p.handicap || '-'} · {p.flight}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 {/* Group Categories Display */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -723,7 +781,7 @@ const CreateTournament = () => {
                   {groupingMode === 'auto' ? 'Auto-Generated Flight Groups' : 'Manual Flight Groups'}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {(groupingMode === 'auto' ? autoGroupPlayers(players) : manualGroups.map(g => g.players)).map((group, gIdx) => (
+                  {currentGroups.map((group, gIdx) => (
                     <div key={gIdx} className="bg-slate-50 rounded-[24px] p-5 border border-slate-200 space-y-4">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -807,7 +865,7 @@ const CreateTournament = () => {
                   setIsPublishing(true);
                   try {
                     const currentYear = new Date().getFullYear();
-                    const generatedGroups = groupingMode === 'auto' ? autoGroupPlayers(players) : manualGroups.map(g => g.players);
+                    const generatedGroups = currentGroups;
                     
                     // Generate unique codes for EACH GROUP
                     const groupsWithCodes = generatedGroups.map((group, index) => {

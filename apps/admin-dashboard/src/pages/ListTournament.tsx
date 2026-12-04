@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { PageLoader } from '../components/ui/Loading';
+import { publicLiveScoreUrl } from '../lib/links';
 import { ArrowLeft, Trophy, RefreshCcw } from 'lucide-react';
 
 type TournamentRow = {
@@ -101,12 +102,22 @@ const ListTournament = () => {
             </div>
           </div>
 
-          <button
-            onClick={() => navigate('/admin/rounds/tournament-players')}
-            className="shrink-0 px-5 py-3 rounded-2xl bg-slate-900 hover:bg-black text-white text-[10px] font-black uppercase tracking-[0.2em] transition-all active:scale-95"
-          >
-            Lihat Players
-          </button>
+          <div className="shrink-0 flex flex-col gap-2">
+            <button
+              onClick={() => navigate(`/admin/rounds/list-tournament/${t.id}`)}
+              className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-black text-white text-[10px] font-black uppercase tracking-[0.2em] transition-all active:scale-95"
+            >
+              Lihat Detail
+            </button>
+            <a
+              href={publicLiveScoreUrl(t.id)}
+              target="_blank"
+              rel="noopener"
+              className="px-5 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase tracking-[0.2em] text-center"
+            >
+              Live Score ↗
+            </a>
+          </div>
         </div>
       </div>
     );

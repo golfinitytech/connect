@@ -578,24 +578,23 @@ const TournamentScorecard = () => {
       return;
     }
 
-    // NR set by the caddie can be changed back to a score (the server then clears all of
-    // this player's NR), starting from the hole where the player went out.
+    // NR: reactivating the player needs marshal authorization. After the PIN the score is
+    // saved as a marshal edit and the server clears all of this player's NR. It starts
+    // from the hole where the player went out.
     const tapped = cellOf(player, holeNum);
-    if (tapped.score === 'OUT' && !tapped.marshal) {
-      const firstOut = playOrder.find((h) => cellOf(player, h).score === 'OUT' && !cellOf(player, h).marshal);
+    if (tapped.score === 'OUT') {
+      const firstOut = playOrder.find((h) => cellOf(player, h).score === 'OUT');
       if (holeNum !== firstOut) {
-        showNotice(`Untuk membatalkan NR ${player.name}, ubah mulai dari hole ${firstOut}.`, 'error');
+        showNotice(`Untuk mengaktifkan lagi ${player.name}, ketuk NR di hole ${firstOut} (butuh PIN marshal).`, 'error');
         return;
       }
-      const idx = holeData[nineOf(holeNum)].findIndex((h) => h.num === holeNum);
-      setSelectedScoreData({
+      setMarshalTarget({
         playerId: player.id,
         playerName: player.name,
         holeNumber: holeNum,
         currentScore: 'OUT' as any,
-        parValue: holeData[nineOf(holeNum)][idx]?.par,
       });
-      setIsScoreModalOpen(true);
+      setIsMarshalModalOpen(true);
       return;
     }
 

@@ -26,6 +26,8 @@ import TournamentRules from './pages/TournamentRules';
 import LiveScoreGroup from './pages/LiveScoreGroup';
 import FlightTracker from './pages/FlightTracker';
 import LiveGrouping from './pages/LiveGrouping';
+import PublicLiveScore from './pages/PublicLiveScore';
+import TournamentDetail from './pages/TournamentDetail';
 import TournamentPlayerSelection from './pages/TournamentPlayerSelection';
 import TournamentScorecard from './pages/TournamentScorecard';
 import LandingPage from './pages/LandingPage';
@@ -80,6 +82,7 @@ function App() {
         <Route path="/" element={<LandingPage />} />
         {/* Public screen for players (share screen / TV), no admin UI */}
         <Route path="/live/grouping" element={<LiveGrouping />} />
+        <Route path="/live/score/:id" element={<PublicLiveScore />} />
 
         <Route path="/portalakademik" element={<PortalLayout />}>
           <Route index element={<LoginPage />} />
@@ -142,6 +145,7 @@ function App() {
                 <Route path="/caddies/snack-bar" element={<SnackBarOrders />} />
                 <Route path="/rounds" element={<Rounds />} />
                 <Route path="/rounds/list-tournament" element={<ListTournament />} />
+                <Route path="/rounds/list-tournament/:id" element={<TournamentDetail />} />
                 <Route path="/rounds/groups" element={<GroupRounds />} />
                 <Route path="/rounds/caddie-activities" element={<CaddieActivities />} />
                 <Route path="/rounds/create-tournament" element={<CreateTournament />} />

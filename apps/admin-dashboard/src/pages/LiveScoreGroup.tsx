@@ -49,160 +49,98 @@ const LiveScoreGroup = () => {
     setIsMonitorOpen(true);
   };
 
-  const loadLiveScores = () => {
-    setIsLoading(true);
-    
-    // 1. Ambil data dari database Tournament Player (active_tournament)
-    const savedTournament = localStorage.getItem('active_tournament');
-    const tournamentData = savedTournament ? JSON.parse(savedTournament) : null;
-    const dbGroups = tournamentData?.groups || [];
-    
-    // 2. Ambil data skor real-time dari tablet (jika ada)
-    const savedScores = localStorage.getItem('golf_players_scores');
-    const activeGroupName = localStorage.getItem('golf_group_name');
-    
-    let processedGroups = [];
+  // Same source as the tablet leaderboard: the server leaderboard (only player-confirmed or
+  // marshal scores count, the tournament's own pars) + the flight tracker (current hole).
+  const relStr = (n: number) => (n > 0 ? `+${n}` : n === 0 ? 'E' : String(n));
 
-    if (dbGroups.length > 0) {
-      // Gunakan data dari database Tournament Player
-      processedGroups = dbGroups.map((group: any, idx: number) => {
-        // Cek apakah group ini sedang aktif (punya skor real-time)
-        const isGroupActive = activeGroupName === group.code;
-        const groupPlayers = group.players.map((p: any) => {
-          // Cari skor player (bisa dari database atau real-time storage)
-          const playerScoresKey = `tournament_scores_${group.code}`;
-          const pScores = localStorage.getItem(playerScoresKey);
-          let scores = null;
-          let approvals = null;
-          let marshalEdited = null;
-          if (pScores) {
-            const parsed = JSON.parse(pScores);
-            const found = parsed.find((ps: any) => ps.name === p.name);
-            if (found) {
-              scores = found.scores;
-              approvals = found.approvals;
-              marshalEdited = found.marshalEdited;
-            }
-          }
-          
-          const inScores = scores?.IN || Array(9).fill(0);
-          const outScores = scores?.OUT || Array(9).fill(0);
-          
-          const inApprovals = approvals?.IN || Array(9).fill(false);
-          const outApprovals = approvals?.OUT || Array(9).fill(false);
-          const inMarshal = marshalEdited?.IN || Array(9).fill(false);
-          const outMarshal = marshalEdited?.OUT || Array(9).fill(false);
+  const loadLiveScores = async (silent = false) => {
+    if (!silent) setIsLoading(true);
+    try {
+      // @ts-ignore
+      const { default: api } = await import('../services/api');
+      const [trackerRes, boardRes] = await Promise.all([
+        api.get('/tournaments/active/tracker', { silent }),
+        api.get('/tournaments/active/leaderboard', { silent }),
+      ]);
+      const tracker = trackerRes.data;
+      const board = boardRes.data;
+      if (!tracker || !board?.entries) {
+        setGroups([]);
+        return;
+      }
+      const entriesByGroup = new Map<string, any[]>();
+      board.entries.forEach((e: any) => {
+        const key = String(e.groupCode ?? '');
+        entriesByGroup.set(key, [...(entriesByGroup.get(key) ?? []), e]);
+      });
 
-          let total = 0;
-          let holesPlayed = 0;
-          let totalPar = 0;
-          
-          const holeDataIN = [
-            { num: 1, par: 4 }, { num: 2, par: 3 }, { num: 3, par: 4 },
-            { num: 4, par: 5 }, { num: 5, par: 4 }, { num: 6, par: 4 },
-            { num: 7, par: 3 }, { num: 8, par: 4 }, { num: 9, par: 5 }
-          ];
-          const holeDataOUT = [
-            { num: 10, par: 4 }, { num: 11, par: 3 }, { num: 12, par: 4 },
-            { num: 13, par: 4 }, { num: 14, par: 5 }, { num: 15, par: 4 },
-            { num: 16, par: 3 }, { num: 17, par: 5 }, { num: 18, par: 4 }
-          ];
-
-          inScores.forEach((s: any, i: number) => {
-            if ((inApprovals[i] || inMarshal[i]) && typeof s === 'number' && s > 0) {
-              total += s;
-              holesPlayed++;
-              totalPar += holeDataIN[i].par;
-            }
+      const processed = tracker.flights.map((f: any) => {
+        const entries = entriesByGroup.get(String(f.code)) ?? [];
+        const players = entries.map((e: any) => {
+          const IN = Array(9).fill(0);
+          const OUT = Array(9).fill(0);
+          const approvalsIN = Array(9).fill(false);
+          const approvalsOUT = Array(9).fill(false);
+          (e.holes ?? []).forEach((h: any) => {
+            if (!h) return;
+            const nine = h.hole <= 9 ? IN : OUT;
+            const appr = h.hole <= 9 ? approvalsIN : approvalsOUT;
+            const i = (h.hole - 1) % 9;
+            nine[i] = h.isOut ? 'OUT' : h.strokes ?? 0;
+            appr[i] = h.isOut || h.status === 'VALIDATED';
           });
-          outScores.forEach((s: any, i: number) => {
-            if ((outApprovals[i] || outMarshal[i]) && typeof s === 'number' && s > 0) {
-              total += s;
-              holesPlayed++;
-              totalPar += holeDataOUT[i].par;
-            }
-          });
-          
-          const relativeNum = total === 0 ? 0 : total - totalPar;
-          const relativeStr = relativeNum > 0 ? `+${relativeNum}` : relativeNum === 0 ? 'E' : relativeNum.toString();
-
           return {
-            ...p,
-            total,
-            relative: relativeStr,
-            holesPlayed,
-            scores: { IN: inScores, OUT: outScores }
+            id: e.playerId,
+            name: e.name,
+            flight: e.flight,
+            total: e.gross,
+            relative: e.isOut ? 'NR' : relStr(e.toPar),
+            toPar: e.toPar,
+            isOut: e.isOut,
+            holesPlayed: e.holesPlayed,
+            pendingHoles: e.pendingHoles,
+            positionLabel: e.positionLabel,
+            scores: { IN, OUT },
+            approvals: { IN: approvalsIN, OUT: approvalsOUT },
+            marshalEdited: { IN: Array(9).fill(false), OUT: Array(9).fill(false) },
           };
         });
-
-        // Hitung rata-rata score group
-        const groupTotalRelative = groupPlayers.reduce((acc: number, p: any) => {
-          const rel = p.relative === 'E' ? 0 : parseInt(p.relative);
-          return acc + rel;
-        }, 0);
-        const avgRel = Math.round(groupTotalRelative / groupPlayers.length);
-        const avgScoreStr = avgRel > 0 ? `+${avgRel}` : avgRel === 0 ? 'E' : avgRel.toString();
-
-        const currentCaddie = group.caddie || { number: (idx + 1).toString().padStart(3, '0'), name: 'Unassigned' };
-        let cleanNumber = currentCaddie.number.toString();
-        if (cleanNumber.startsWith('C-')) cleanNumber = cleanNumber.replace('C-', '');
-        else if (cleanNumber.startsWith('C')) cleanNumber = cleanNumber.replace('C', '');
-
-        let cleanName = currentCaddie.name;
-        // Auto-lookup name from master if still Unassigned
-        if (cleanName === 'Unassigned') {
-          const savedCaddiesStr = localStorage.getItem('golf_caddies_master');
-          if (savedCaddiesStr) {
-            const master = JSON.parse(savedCaddiesStr);
-            const masterCaddie = master.find((c: any) => c.name === cleanNumber);
-            if (masterCaddie) {
-              cleanName = masterCaddie.searchedName;
-            }
-          }
-        }
-
+        const playing = entries.filter((e: any) => !e.isOut && e.holesPlayed > 0);
+        const avg = playing.length ? Math.round(playing.reduce((t: number, e: any) => t + e.toPar, 0) / playing.length) : 0;
         return {
-          id: group.id,
-          name: group.groupName || group.name || `Group ${idx + 1}`, // Prioritas Nama Group (misal: Group 1)
-          flight: group.flightType || 'Mixed',
-          teeTime: tournamentData?.info?.teeTime || '07:00',
-          status: groupPlayers.every((p: any) => p.holesPlayed === 18) ? 'Finished' : (groupPlayers.some((p: any) => p.holesPlayed > 0) ? 'In Progress' : 'Waiting'),
-          hole: Math.max(...groupPlayers.map((p: any) => p.holesPlayed)),
-          avgScore: avgScoreStr,
+          id: f.id,
+          name: `Group ${f.number ?? f.code}`,
+          flight: f.flightType || 'Mixed',
+          teeTime: tracker.tournament?.teeTime || '-',
+          status: f.finished ? 'Finished' : f.started ? 'In Progress' : 'Waiting',
+          // Hole the flight is on now (first hole not yet confirmed by every player).
+          hole: f.finished ? 18 : f.currentHole ?? '-',
+          avgScore: relStr(avg),
           caddie: {
-            ...currentCaddie,
-            number: cleanNumber,
-            name: cleanName
+            number: f.caddie?.number ?? '-',
+            name: f.caddie?.name ?? 'Unassigned',
           },
-          players: groupPlayers
+          players,
         };
       });
-    } else {
-      // Fallback ke mock data jika database kosong (untuk demo tampilan)
-      processedGroups = [
-        {
-          id: 'MOCK-01',
-          name: 'Group 1',
-          flight: 'Flight A',
-          teeTime: '08:00',
-          status: 'Waiting',
-          hole: 0,
-          avgScore: 'E',
-          caddie: { number: '012', name: 'Andi Pratama' },
-          players: [{ name: 'No Database Data', relative: 'E', total: 0, holesPlayed: 0 }]
-        }
-      ];
+      setGroups(processed);
+    } catch (error) {
+      console.error('Failed to load live scores:', error);
+    } finally {
+      setIsLoading(false);
     }
-
-    setGroups(processedGroups);
-    setIsLoading(false);
   };
 
   useEffect(() => {
     loadLiveScores();
-    const interval = setInterval(loadLiveScores, 30000);
+    const interval = setInterval(() => loadLiveScores(true), 10000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Header stats from the same server leaderboard (players who have confirmed holes).
+  const allEntries = groups.flatMap((g: any) => g.players ?? []);
+  const playedEntries = allEntries.filter((p: any) => !p.isOut && p.holesPlayed > 0);
 
   return (
     <div className="min-h-screen bg-[#f8fafc] p-2 lg:p-6 font-sans text-slate-900">
@@ -235,7 +173,7 @@ const LiveScoreGroup = () => {
               <span className="text-[11px] font-black uppercase tracking-widest">Monitor All</span>
             </button>
             <button 
-              onClick={loadLiveScores}
+              onClick={() => loadLiveScores()}
               className="group p-3 bg-slate-50 hover:bg-slate-100 rounded-2xl border border-slate-100 transition-all active:scale-90"
             >
               <RefreshCcw size={18} className={`text-slate-600 ${isLoading ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
@@ -250,9 +188,9 @@ const LiveScoreGroup = () => {
         {/* Dashboard Stats - Compact */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <SummaryCard icon={Flag} label="Groups" value={groups.length.toString()} color="blue" />
-          <SummaryCard icon={Users} label="Players" value={(groups.length * 2).toString()} color="indigo" />
-          <SummaryCard icon={Target} label="Avg" value="+1.2" color="amber" />
-          <SummaryCard icon={Award} label="Best" value="-3" color="emerald" />
+          <SummaryCard icon={Users} label="Players" value={String(allEntries.length)} color="indigo" />
+          <SummaryCard icon={Target} label="Avg" value={playedEntries.length ? relStr(Math.round((playedEntries.reduce((t: number, p: any) => t + p.toPar, 0) / playedEntries.length) * 10) / 10) : '-'} color="amber" />
+          <SummaryCard icon={Award} label="Best" value={playedEntries.length ? relStr(Math.min(...playedEntries.map((p: any) => p.toPar))) : '-'} color="emerald" />
         </div>
 
         {/* Main List Section */}

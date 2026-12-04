@@ -6,7 +6,7 @@ import { LiveSyncBadge, Spinner } from '../components/ui/Loading';
 
 type LivePlayer = { name: string; handicap?: string | number; flight?: string };
 type LiveGroup = { number: number; flightType?: string; players: LivePlayer[] };
-type LiveData = { course: string; tournamentName: string; status: 'DRAFT' | 'FINAL'; groups: LiveGroup[]; updatedAt: string };
+type LiveData = { course: string; tournamentName: string; status: 'DRAFT' | 'FINAL'; groups: LiveGroup[]; revealed?: number; updatedAt: string };
 
 const POLL_MS = 3000;
 const FLIGHT_BADGE = ['bg-sky-400/20 text-sky-200', 'bg-emerald-400/20 text-emerald-200', 'bg-amber-400/20 text-amber-200', 'bg-fuchsia-400/20 text-fuchsia-200', 'bg-rose-400/20 text-rose-200'];
@@ -28,6 +28,9 @@ const LiveGrouping = () => {
   const [changed, setChanged] = useState<Set<number>>(new Set());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const prevSigs = useRef<Map<number, string> | null>(null);
+  // Reveal ("entertain"): newly revealed flight gets a full-screen spotlight first.
+  const [spotlight, setSpotlight] = useState<LiveGroup | null>(null);
+  const prevVisible = useRef<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -105,7 +108,28 @@ const LiveGrouping = () => {
     return (id?: string) => FLIGHT_BADGE[Math.max(0, ids.indexOf(id ?? '')) % FLIGHT_BADGE.length];
   }, [data]);
 
-  const totalPlayers = (data?.groups ?? []).reduce((t, g) => t + g.players.length, 0);
+  const totalGroups = data?.groups.length ?? 0;
+  const visibleCount = data ? (data.revealed == null || data.revealed < 0 ? totalGroups : Math.min(data.revealed, totalGroups)) : 0;
+  const visibleGroups = (data?.groups ?? []).slice(0, visibleCount);
+  const hiddenGroups = (data?.groups ?? []).slice(visibleCount);
+
+  useEffect(() => {
+    if (!data) return;
+    const prev = prevVisible.current;
+    prevVisible.current = visibleCount;
+    if (prev === null || visibleCount <= prev || visibleCount === 0) return; // first load / reset: no spotlight
+    setSpotlight(data.groups[visibleCount - 1]);
+  }, [visibleCount, data]);
+
+  // Hide the spotlight after the players have been read out. Kept separate from the effect
+  // above, which re-runs on every poll and would otherwise cancel this timer.
+  useEffect(() => {
+    if (!spotlight) return;
+    const t = window.setTimeout(() => setSpotlight(null), 2000 + spotlight.players.length * 700);
+    return () => window.clearTimeout(t);
+  }, [spotlight]);
+
+  const totalPlayers = visibleGroups.reduce((t, g) => t + g.players.length, 0);
   const isFinal = data?.status === 'FINAL';
 
   return (
@@ -131,7 +155,11 @@ const LiveGrouping = () => {
         <div className="flex items-center gap-4">
           {data && (
             <div className="text-right">
-              <p className="text-3xl font-black tabular-nums">{data.groups.length}<span className="text-base text-white/50"> flight</span></p>
+              <p className="text-3xl font-black tabular-nums">
+                {visibleCount}
+                {visibleCount < totalGroups && <span className="text-xl text-white/40">/{totalGroups}</span>}
+                <span className="text-base text-white/50"> flight</span>
+              </p>
               <p className="text-sm font-bold text-white/60">{totalPlayers} pemain</p>
             </div>
           )}
@@ -161,10 +189,10 @@ const LiveGrouping = () => {
           </div>
         ) : (
           <div className="grid gap-5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-            {data.groups.map((g) => (
+            {visibleGroups.map((g) => (
               <section
                 key={`${g.number}-${data.updatedAt}`}
-                className={`rounded-3xl bg-white/[0.07] border p-5 animate-in fade-in zoom-in-95 duration-500 ${changed.has(g.number) ? 'border-amber-300 ring-4 ring-amber-300/40' : 'border-white/10'}`}
+                className={`rounded-3xl bg-white/[0.07] border p-5 animate-[revealUp_0.5s_ease-out_both] ${changed.has(g.number) ? 'border-amber-300 ring-4 ring-amber-300/40' : 'border-white/10'}`}
               >
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-black uppercase italic tracking-tight">
@@ -184,9 +212,37 @@ const LiveGrouping = () => {
                 </ol>
               </section>
             ))}
+            {hiddenGroups.map((g) => (
+              <section key={`hidden-${g.number}`} className="rounded-3xl border border-dashed border-white/15 bg-white/[0.03] p-5 min-h-[220px] flex flex-col items-center justify-center gap-3">
+                <span className="text-sm font-black uppercase tracking-[0.3em] text-white/30">Flight {g.number}</span>
+                <span className="text-7xl font-black text-white/15 animate-pulse">?</span>
+              </section>
+            ))}
           </div>
         )}
       </main>
+
+      {spotlight && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#001f1b]/90 backdrop-blur-md animate-[fadeIn_0.3s_ease-out_both]" role="status" aria-live="assertive">
+          <div className="w-full max-w-3xl px-8 text-center">
+            <p className="text-sm md:text-base font-black uppercase tracking-[0.5em] text-emerald-300 animate-[revealUp_0.5s_ease-out_both]">Flight</p>
+            <p className="text-[9rem] md:text-[12rem] leading-none font-black italic animate-[popIn_0.7s_ease-out_both]">{spotlight.number}</p>
+            <div className="mt-6 space-y-3">
+              {spotlight.players.map((p, i) => (
+                <div
+                  key={`${p.name}-${i}`}
+                  className="mx-auto max-w-xl flex items-center gap-4 rounded-2xl bg-white/10 px-6 py-4 animate-[revealUp_0.5s_ease-out_both]"
+                  style={{ animationDelay: `${700 + i * 600}ms` }}
+                >
+                  <span className="text-xl font-black text-white/40">{i + 1}</span>
+                  <span className="flex-1 text-left text-2xl md:text-4xl font-black uppercase tracking-tight">{p.name}</span>
+                  {p.handicap !== undefined && p.handicap !== '' && <span className="text-sm font-black text-white/60">HCP {p.handicap}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
