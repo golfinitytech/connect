@@ -404,6 +404,12 @@ export class TournamentsService {
     return this.loadFull(t.id);
   }
 
+  async getMarshalPin(id: string) {
+    const t = await this.prisma.tournament.findUnique({ where: { id }, select: { marshalPin: true } });
+    if (!t) throw new NotFoundException('Tournament not found');
+    return { marshalPin: t.marshalPin ?? null };
+  }
+
   async updateSettings(id: string, dto: UpdateSettingsDto) {
     await this.getTournamentOrThrow(id);
     await this.prisma.tournament.update({
@@ -812,6 +818,18 @@ export class TournamentsService {
     }
   }
 
+  /**
+   * The start hole is taken from the flight's first score. If that score is cleared before
+   * anything else is entered (wrong hole tapped), free the start hole again.
+   */
+  private async releaseStartHoleIfEmpty(tx: Tx, groupId: string | null) {
+    if (!groupId) return;
+    const remaining = await tx.tournamentScore.count({ where: { player: { groupId } } });
+    if (remaining === 0) {
+      await tx.tournamentGroup.update({ where: { id: groupId }, data: { startHole: null } });
+    }
+  }
+
   async enterScore(tournamentId: string, dto: EnterScoreDto) {
     await this.getWritableTournament(tournamentId);
     const isOut = this.checkScoreInput(dto);
@@ -869,6 +887,7 @@ export class TournamentsService {
                 groupCode: player.group?.code ?? dto.groupCode,
               },
             });
+            await this.releaseStartHoleIfEmpty(tx, player.groupId);
           }
           return { playerId: player.id, hole: dto.hole, cleared: true };
         }

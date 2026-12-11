@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Play, Maximize } from 'lucide-react';
+import { toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 
 const modes = [
   {
@@ -56,17 +57,7 @@ const UserModeSelection = () => {
     }
   };
 
-  const toggleFullScreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error(`Error attempting to enable fullscreen: ${err.message}`);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-      }
-    }
-  };
+  const toggleFullScreen = () => void requestFullscreenToggle();
 
   return (
     <div className="relative min-h-screen w-full bg-[#1a1a1a] overflow-hidden font-sans text-white select-none flex flex-col">

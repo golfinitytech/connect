@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Maximize } from 'lucide-react';
 import api from '../services/api';
+import { toggleFullscreen } from '../lib/fullscreen';
 import LeaderboardTable from '../components/LeaderboardTable';
 import type { BoardEntry } from '../components/LeaderboardTable';
 import { LiveSyncBadge, Spinner } from '../components/ui/Loading';
@@ -82,7 +83,7 @@ const PublicLiveScore = () => {
             <button
               type="button"
               aria-label="Layar penuh"
-              onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})}
+              onClick={() => void toggleFullscreen()}
               className="hidden md:flex h-9 w-9 rounded-xl bg-white/10 hover:bg-white/20 items-center justify-center"
             >
               <Maximize size={16} />

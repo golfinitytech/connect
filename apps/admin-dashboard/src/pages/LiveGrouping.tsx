@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Maximize, Minimize, Users } from 'lucide-react';
 import api from '../services/api';
+import { toggleFullscreen } from '../lib/fullscreen';
 import { LiveSyncBadge, Spinner } from '../components/ui/Loading';
 
 type LivePlayer = { name: string; handicap?: string | number; flight?: string };
@@ -167,7 +168,7 @@ const LiveGrouping = () => {
           <button
             type="button"
             aria-label="Layar penuh"
-            onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})}
+            onClick={() => void toggleFullscreen()}
             className="h-10 w-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center"
           >
             {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}

@@ -9,12 +9,14 @@ import {
   ShieldAlert,
   Delete,
   Maximize,
+  Minimize,
   MessageCircle
 } from 'lucide-react';
 import ScoreInputModal from '../components/ScoreInputModal';
 import LeaderboardModal from '../components/LeaderboardModal';
 import api from '../services/api';
 import { LoadingOverlay, PageLoader, Spinner, useAsyncAction } from '../components/ui/Loading';
+import { fullscreenElement, toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 
 type Nine = 'IN' | 'OUT';
 const nineOf = (hole: number): Nine => (hole <= 9 ? 'IN' : 'OUT');
@@ -110,7 +112,6 @@ const TournamentScorecard = () => {
   const [marshalPassword, setMarshalPassword] = useState('');
   // Start hole as recorded on the server: undefined = not loaded yet, null = not set.
   const [serverStartHole, setServerStartHole] = useState<number | null | undefined>(undefined);
-  const [pickedStartHole, setPickedStartHole] = useState<number | null>(null);
   // Leaving the flight (menu / finish early / back) needs the marshal PIN.
   const [exitAction, setExitAction] = useState<null | 'menu' | 'finish'>(null);
   const [exitPin, setExitPin] = useState('');
@@ -118,28 +119,7 @@ const TournamentScorecard = () => {
   // Fullscreen State
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const toggleFullscreen = () => {
-    const elem = document.documentElement;
-    if (!document.fullscreenElement) {
-      if (elem.requestFullscreen) {
-        elem.requestFullscreen().catch((err) => {
-          console.error(`Error attempting to enable fullscreen: ${err.message}`);
-        });
-      } else if ((elem as any).webkitRequestFullscreen) { /* Safari */
-        (elem as any).webkitRequestFullscreen();
-      } else if ((elem as any).msRequestFullscreen) { /* IE11 */
-        (elem as any).msRequestFullscreen();
-      }
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-      } else if ((document as any).webkitExitFullscreen) { /* Safari */
-        (document as any).webkitExitFullscreen();
-      } else if ((document as any).msExitFullscreen) { /* IE11 */
-        (document as any).msExitFullscreen();
-      }
-    }
-  };
+  const toggleFullscreen = () => void requestFullscreenToggle();
 
   const showNotice = (message: string, kind: 'info' | 'error' = 'info') => {
     setNotice({ message, kind });
@@ -154,7 +134,7 @@ const TournamentScorecard = () => {
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(!!fullscreenElement());
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -428,6 +408,9 @@ const TournamentScorecard = () => {
     }, 0);
   };
 
+  const parFront = holeData.IN.reduce((t, h) => t + h.par, 0);
+  const parBack = holeData.OUT.reduce((t, h) => t + h.par, 0);
+
   const getPlayerStats = (player: any) => {
     if (isTotalInputMode && player.manualTotal !== null) {
       return { in: 0, out: 0, total: player.manualTotal };
@@ -495,10 +478,12 @@ const TournamentScorecard = () => {
     return c.score === 'OUT' || (holeHasScore(p, hole) && (c.approved || c.marshal));
   };
   const playOrder = Array.from({ length: 18 }, (_, i) => ((startHoleNumber - 1 + i) % 18) + 1);
-  const currentHole: number | null = activeRoster.length
+  const hasAnyProgress = activeRoster.some((p) => playOrder.some((h) => holeHasScore(p, h)));
+  // No start hole yet: the first score entered decides it (any hole can be the first one).
+  const startKnown = serverStartHole != null || hasAnyProgress;
+  const currentHole: number | null = activeRoster.length && startKnown
     ? playOrder.find((h) => !activeRoster.every((p) => holeDone(p, h))) ?? null
     : null;
-  const hasAnyProgress = activeRoster.some((p) => playOrder.some((h) => holeHasScore(p, h)));
   const isHoleLocked = (hole: number) => currentHole !== null && hole !== currentHole && !activeRoster.every((p) => holeDone(p, hole));
 
   // ── Flight lock: once on a flight the tablet stays here ─────────────────────
@@ -544,26 +529,6 @@ const TournamentScorecard = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canLeaveFreely]);
 
-  // Start hole must be chosen (and saved on the server) before the first score.
-  const needsStartHole = serverStartHole === null && !hasAnyProgress;
-  const { run: saveStartHole, pending: savingStartHole } = useAsyncAction(async (hole: number) => {
-    if (!session?.tournamentId) return;
-    try {
-      const res = await api.put(`/tournaments/${session.tournamentId}/flights/${session.flight}/start-hole`, { startHole: hole });
-      const saved = Number(res.data?.startHole) || hole;
-      setStartHoleNumber(saved);
-      setServerStartHole(saved);
-      setActiveNine(saved <= 9 ? 'IN' : 'OUT');
-    } catch (err: any) {
-      const locked = Number(err?.response?.data?.startHole);
-      if (locked >= 1 && locked <= 18) {
-        setStartHoleNumber(locked);
-        setServerStartHole(locked);
-      }
-      showNotice(apiMessage(err, 'Gagal menyimpan start hole.'), 'error');
-    }
-  });
-
   // Follow the flight onto the next nine when it moves there.
   useEffect(() => {
     if (currentHole !== null) setActiveNine(nineOf(currentHole));
@@ -572,11 +537,6 @@ const TournamentScorecard = () => {
   const handleScoreClick = (player: any, holeNum: number, currentScore: number | null) => {
     if (isTotalInputMode || player.name === '-') return;
     if (savingCells.has(`${player.id}:${holeNum}`)) return; // previous save for this cell still running
-
-    if (!hasAnyProgress && holeNum !== startHoleNumber) {
-      showNotice(`Start hole flight ini: ${startHoleNumber}. Mulai isi skor dari hole ${startHoleNumber}.`, 'error');
-      return;
-    }
 
     // NR: reactivating the player needs marshal authorization. After the PIN the score is
     // saved as a marshal edit and the server clears all of this player's NR. It starts
@@ -683,6 +643,13 @@ const TournamentScorecard = () => {
     const cellKey = `${player.id}:${hole}`;
     markSaving(cellKey, true);
 
+    // The first score of the flight fixes the start hole (the server records it too).
+    const isFirstScore = !startKnown && !isOut && strokes !== null;
+    if (isFirstScore) {
+      setStartHoleNumber(hole);
+      setServerStartHole(hole);
+    }
+
     // Optimistic update
     setPlayers((prev) =>
       prev.map((p) =>
@@ -692,7 +659,7 @@ const TournamentScorecard = () => {
 
     pendingSavesRef.current += 1;
     try {
-      const body: any = { playerId: player.id, hole, strokes, out: isOut, groupCode: String(session.flight), actorName, startHole: startHoleNumber };
+      const body: any = { playerId: player.id, hole, strokes, out: isOut, groupCode: String(session.flight), actorName, ...(isFirstScore ? { startHole: hole } : {}) };
       if (marshalPin) {
         await api.post(`/tournaments/${session.tournamentId}/scores/marshal-edit`, {
           ...body,
@@ -845,39 +812,6 @@ const TournamentScorecard = () => {
       )}
       <LoadingOverlay show={approving} label="Mengonfirmasi skor..." />
 
-      {needsStartHole && (
-        <div className="fixed inset-0 z-[350] flex items-center justify-center bg-slate-900/85 backdrop-blur-md p-4" role="dialog" aria-modal="true" aria-label="Pilih start hole">
-          <div className="w-full max-w-xl rounded-[32px] bg-white p-8 shadow-2xl">
-            <h2 className="text-2xl font-black uppercase italic text-slate-800">Pilih Start Hole</h2>
-            <p className="mt-1 text-sm font-medium text-slate-500">
-              Flight {session.flight} mulai dari hole berapa? Setelah disimpan, start hole tidak bisa diubah dan skor diisi berurutan dari hole ini.
-            </p>
-            <div className="mt-6 grid grid-cols-6 gap-2">
-              {Array.from({ length: 18 }, (_, i) => i + 1).map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  disabled={savingStartHole}
-                  onClick={() => setPickedStartHole(h)}
-                  className={`h-14 rounded-2xl text-xl font-black transition-all ${pickedStartHole === h ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
-                >
-                  {h}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              disabled={!pickedStartHole || savingStartHole}
-              onClick={() => pickedStartHole && saveStartHole(pickedStartHole)}
-              className="mt-6 w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-300 text-white font-black uppercase tracking-widest flex items-center justify-center gap-2"
-            >
-              {savingStartHole && <Spinner size={18} />}
-              {pickedStartHole ? `Mulai dari Hole ${pickedStartHole}` : 'Pilih hole dulu'}
-            </button>
-          </div>
-        </div>
-      )}
-
       {exitAction && (
         <div className="fixed inset-0 z-[360] flex items-center justify-center bg-slate-900/85 backdrop-blur-md p-4" role="dialog" aria-modal="true" aria-label="PIN marshal untuk keluar">
           <div className="w-full max-w-sm rounded-[32px] bg-white p-8 shadow-2xl space-y-4">
@@ -940,8 +874,8 @@ const TournamentScorecard = () => {
                </span>
                <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
                 <span className="bg-orange-600/20 text-orange-400 px-2 py-0.5 rounded border border-orange-500/20">START HOLE :</span>
-                <span className="h-7 px-2.5 rounded-lg bg-slate-900/40 border border-white/10 text-white text-[11px] font-black tracking-widest flex items-center" title="Start hole dipilih sebelum mulai dan tidak bisa diubah">
-                  {serverStartHole === null && !hasAnyProgress ? '-' : startHoleNumber}
+                <span className="h-7 px-2.5 rounded-lg bg-slate-900/40 border border-white/10 text-white text-[11px] font-black tracking-widest flex items-center" title="Start hole otomatis = hole skor pertama, lalu terkunci">
+                  {startKnown ? startHoleNumber : 'OTOMATIS'}
                 </span>
                </span>
              </div>
@@ -1005,7 +939,7 @@ const TournamentScorecard = () => {
             onClick={toggleFullscreen}
             className="p-2 ml-2 bg-slate-800/50 hover:bg-slate-700 rounded-xl border border-white/5 transition-all text-slate-400 hover:text-white"
           >
-            <Maximize size={20} />
+            {isFullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
           </button>
         </div>
       </header>
@@ -1033,7 +967,13 @@ const TournamentScorecard = () => {
               ))}
             </div>
 
-            <div className="w-64 shrink-0 flex items-stretch bg-slate-50">
+            <div className="w-64 shrink-0 flex items-stretch bg-slate-50 text-[11px]">
+              <div className={`w-16 flex items-center justify-center ${activeNine === 'IN' ? 'bg-blue-100 text-blue-700' : 'text-slate-500'}`}>
+                <span className="uppercase tracking-widest">F9</span>
+              </div>
+              <div className={`w-16 flex items-center justify-center ${activeNine === 'OUT' ? 'bg-blue-100 text-blue-700' : 'text-slate-500'}`}>
+                <span className="uppercase tracking-widest">B9</span>
+              </div>
               <div className="flex-1 flex items-center justify-center bg-blue-50/50">
                 <span className="text-slate-800 uppercase tracking-widest">TOTAL</span>
               </div>
@@ -1054,8 +994,10 @@ const TournamentScorecard = () => {
               ))}
             </div>
 
-            <div className="w-64 shrink-0 flex items-stretch bg-slate-50">
-              <div className="flex-1 flex items-center justify-center bg-blue-50/50">-</div>
+            <div className="w-64 shrink-0 flex items-stretch bg-slate-50 text-slate-500">
+              <div className="w-16 flex items-center justify-center">{parFront}</div>
+              <div className="w-16 flex items-center justify-center">{parBack}</div>
+              <div className="flex-1 flex items-center justify-center bg-blue-50/50">{parFront + parBack}</div>
             </div>
           </div>
 
@@ -1133,14 +1075,20 @@ const TournamentScorecard = () => {
                   })}
                 </div>
 
-                {/* Summary Section */}
+                {/* Summary Section: front nine, back nine, total */}
                 <div className="w-64 shrink-0 flex items-center bg-slate-100/30 p-1 border-l border-slate-200">
+                  <div className={`w-16 h-full flex items-center justify-center text-xl font-black italic tracking-tighter ${isEmpty || !stats.in ? 'text-slate-300' : 'text-slate-700'} ${activeNine === 'IN' ? 'bg-blue-50' : ''}`}>
+                    {isEmpty || !stats.in ? '-' : stats.in}
+                  </div>
+                  <div className={`w-16 h-full flex items-center justify-center text-xl font-black italic tracking-tighter ${isEmpty || !stats.out ? 'text-slate-300' : 'text-slate-700'} ${activeNine === 'OUT' ? 'bg-blue-50' : ''}`}>
+                    {isEmpty || !stats.out ? '-' : stats.out}
+                  </div>
                   <div 
                     onClick={() => handleTotalClick(player)}
                     className={`flex-1 flex items-center justify-center h-full transition-all shadow-inner ${isEmpty ? 'bg-slate-100' : isTotalInputMode ? 'bg-emerald-600 cursor-pointer hover:bg-emerald-500 shadow-emerald-700/20' : 'bg-blue-600 cursor-pointer hover:bg-blue-500 shadow-blue-700/20'}`}
                   >
                     <span className={`text-2xl font-black italic text-white tracking-tighter`}>
-                      {isEmpty ? '-' : stats.total}
+                      {isEmpty || !stats.total ? '-' : stats.total}
                     </span>
                   </div>
                 </div>

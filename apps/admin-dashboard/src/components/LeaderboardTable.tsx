@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { ninesFromHoles, nineLabel } from '../lib/nines';
+import type { ServerHole } from '../lib/nines';
 
 /** Entry shape of GET /tournaments/:id/leaderboard (server-computed, same as the tablet). */
 export type BoardEntry = {
@@ -15,6 +17,7 @@ export type BoardEntry = {
   isFinished: boolean;
   positionLabel: string;
   categoryPositionLabel: string;
+  holes?: ServerHole[];
 };
 
 const toParLabel = (e: BoardEntry) => (e.isOut ? 'NR' : e.holesPlayed === 0 ? '-' : e.toPar === 0 ? 'E' : e.toPar > 0 ? `+${e.toPar}` : String(e.toPar));
@@ -61,17 +64,21 @@ const LeaderboardTable = ({ entries, dark = false }: { entries: BoardEntry[]; da
               <th className="px-3 py-3 text-center">Flight</th>
               <th className="px-3 py-3 text-center hidden sm:table-cell">Group</th>
               <th className="px-3 py-3 text-center">To Par</th>
-              <th className="px-3 py-3 text-center">Gross</th>
+              <th className="px-3 py-3 text-center">F9</th>
+              <th className="px-3 py-3 text-center">B9</th>
+              <th className="px-3 py-3 text-center">Total</th>
               <th className="px-3 py-3 text-center">Thru</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={7} className={`px-3 py-10 text-center font-bold ${dark ? 'text-white/40' : 'text-slate-400'}`}>Belum ada pemain.</td></tr>
+              <tr><td colSpan={9} className={`px-3 py-10 text-center font-bold ${dark ? 'text-white/40' : 'text-slate-400'}`}>Belum ada pemain.</td></tr>
             )}
             {rows.map((e) => {
               const pos = tab === 'ALL' ? e.positionLabel : e.categoryPositionLabel;
               const leader = pos === '1' || pos === 'T1';
+              const nines = ninesFromHoles(e.holes);
+              const sub = dark ? 'text-white/70' : 'text-slate-500';
               return (
                 <tr key={e.playerId} className={`border-b ${cell} ${leader && e.holesPlayed > 0 ? (dark ? 'bg-amber-400/10' : 'bg-amber-50') : ''}`}>
                   <td className="px-3 py-3 font-black tabular-nums">{pos}</td>
@@ -82,7 +89,9 @@ const LeaderboardTable = ({ entries, dark = false }: { entries: BoardEntry[]; da
                   <td className="px-3 py-3 text-center font-black">{e.flight || '-'}</td>
                   <td className={`px-3 py-3 text-center font-bold hidden sm:table-cell ${dark ? 'text-white/60' : 'text-slate-500'}`}>{e.groupCode ?? '-'}</td>
                   <td className={`px-3 py-3 text-center text-lg font-black tabular-nums ${toParColor(e, dark)}`}>{toParLabel(e)}</td>
-                  <td className="px-3 py-3 text-center font-bold tabular-nums">{e.holesPlayed ? e.gross : '-'}</td>
+                  <td className={`px-3 py-3 text-center font-bold tabular-nums ${sub}`}>{nineLabel(nines.front)}</td>
+                  <td className={`px-3 py-3 text-center font-bold tabular-nums ${sub}`}>{nineLabel(nines.back)}</td>
+                  <td className="px-3 py-3 text-center font-black tabular-nums">{e.holesPlayed ? e.gross : '-'}</td>
                   <td className={`px-3 py-3 text-center font-bold tabular-nums ${dark ? 'text-white/70' : 'text-slate-500'}`}>
                     {e.isOut ? 'NR' : e.isFinished ? 'F' : e.holesPlayed}
                     {e.pendingHoles > 0 && <span className="ml-1 text-[10px] text-amber-500" title="Skor menunggu konfirmasi pemain">+{e.pendingHoles}</span>}

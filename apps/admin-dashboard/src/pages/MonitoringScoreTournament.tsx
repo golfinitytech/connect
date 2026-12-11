@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Trophy, Activity, Users, Clock, Maximize, Crown } from 'lucide-react';
 import api from '../services/api';
 import { BoardSkeleton, LiveSyncBadge } from '../components/ui/Loading';
+import { ninesFromPlayer, nineLabel } from '../lib/nines';
+import { toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 
 // Only scores confirmed by the player (or set by a marshal) count, same as the official ranking.
 const isConfirmed = (player: any, nine: 'IN' | 'OUT', idx: number) =>
@@ -20,18 +22,10 @@ const MonitoringScoreTournament = () => {
   const [expandedPlayerId, setExpandedPlayerId] = useState<string | number | null>(null);
   const [tournamentName, setTournamentName] = useState<string>('');
   const [viewMode, setViewMode] = useState<'summary' | 'detailed' | 'detailed_par'>('summary');
+  // Detailed views need the width for 18 holes + subtotals: shrink the side panel there.
+  const compactSidebar = viewMode !== 'summary';
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error(`Error attempting to enable fullscreen: ${err.message}`);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-      }
-    }
-  };
+  const toggleFullscreen = () => void requestFullscreenToggle();
 
   // Fixed for admin view since they are monitoring everything
   const currentGroupCode = undefined;
@@ -54,6 +48,22 @@ const MonitoringScoreTournament = () => {
       holeData[n] = holeData[n].map((h: any) => ({ ...h, par: serverBoard.pars[h.num - 1] ?? h.par }));
     });
   }
+  // Front nine (scores.IN = holes 1-9) / back nine (scores.OUT = holes 10-18) subtotal for
+  // the detailed view: gross strokes and relative to par, confirmed holes only.
+  const nineSubtotal = (player: any, key: 'IN' | 'OUT') => {
+    let gross = 0;
+    let rel = 0;
+    let n = 0;
+    (player.scores?.[key] ?? []).forEach((v: any, idx: number) => {
+      if (!isConfirmed(player, key, idx) || typeof v !== 'number' || v <= 0) return;
+      gross += v;
+      rel += v - (holeData[key][idx]?.par ?? 4);
+      n++;
+    });
+    if (!n) return { gross: '-', rel: '-' };
+    return { gross: String(gross), rel: rel > 0 ? `+${rel}` : rel === 0 ? 'E' : String(rel) };
+  };
+
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -317,7 +327,7 @@ const MonitoringScoreTournament = () => {
       <div className="absolute inset-0 bg-gradient-to-br from-blue-900/20 via-transparent to-black/40 pointer-events-none" />
 
       <div className="flex flex-col md:flex-row flex-1 w-full h-full overflow-hidden relative z-10">
-        <div className="w-full md:w-[320px] px-4 py-4 md:px-5 lg:px-6 md:pb-6 lg:pb-8 md:pt-4 lg:pt-6 flex flex-col justify-between border-b md:border-b-0 border-r-0 md:border-r border-white/10 bg-[#b85a29] shadow-2xl relative z-30 overflow-hidden shrink-0">
+        <div className={`w-full ${viewMode === 'summary' ? 'md:w-[320px]' : 'md:w-[210px] lg:w-[230px]'} transition-[width] duration-300 px-4 py-4 md:px-5 lg:px-6 md:pb-6 lg:pb-8 md:pt-4 lg:pt-6 flex flex-col justify-between border-b md:border-b-0 border-r-0 md:border-r border-white/10 bg-[#b85a29] shadow-2xl relative z-30 overflow-hidden shrink-0`}>
           <div className="flex-1 min-h-0 relative z-10 flex flex-col">
             <div className="flex flex-col h-full justify-between gap-3 lg:gap-4">
               <div className="flex justify-center shrink-0 mb-2 lg:mb-4">
@@ -327,17 +337,17 @@ const MonitoringScoreTournament = () => {
               <div className="flex items-center justify-between text-white shrink-0">
                 <div className="flex items-center gap-2 lg:gap-3">
                   <Activity size={16} className="text-white/80 lg:w-[18px] lg:h-[18px]" />
-                  <span className="text-[9px] lg:text-[10px] font-black uppercase tracking-[0.2em] leading-tight">TOURNAMENT<br/>INFO</span>
+                  <span className={`text-[9px] lg:text-[10px] font-black uppercase tracking-[0.2em] leading-tight ${compactSidebar ? 'hidden' : ''}`}>TOURNAMENT<br/>INFO</span>
                 </div>
                 <div className="flex items-center gap-2 bg-black/10 px-2.5 lg:px-3 py-1.5 rounded-xl border border-white/10">
                   <Clock size={12} className="text-white/60" />
-                  <span className="text-[9px] lg:text-[10px] font-black tabular-nums">
+                  <span className="text-[9px] lg:text-[10px] font-black tabular-nums whitespace-nowrap">
                     {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
               </div>
               
-              <div className="relative flex-1 min-h-0 max-h-[280px] w-full flex flex-col justify-center">
+              <div className={`relative flex-1 min-h-0 max-h-[280px] w-full flex-col justify-center ${compactSidebar ? 'hidden' : 'flex'}`}>
                 <div className="absolute inset-0 bg-white/10 backdrop-blur-sm rounded-3xl border border-white/20 flex flex-col items-center justify-center p-4 lg:p-6 text-center">
                   <div className="text-4xl lg:text-5xl font-black text-white italic mb-1 lg:mb-2 leading-tight">LIVE<br/>SCORE</div>
                   <div className="w-16 lg:w-20 h-1 bg-white/40 my-3 lg:my-4" />
@@ -367,7 +377,7 @@ const MonitoringScoreTournament = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 lg:gap-4">
+                <div className={`grid ${compactSidebar ? 'grid-cols-1 gap-2' : 'grid-cols-2 gap-3 lg:gap-4'}`}>
                   <div className="bg-white/10 p-3 lg:p-4 rounded-2xl border border-white/10 backdrop-blur-sm flex flex-col justify-center">
                     <span className="text-[9px] lg:text-[11px] font-black text-white/60 uppercase tracking-[0.2em] block mb-1.5 lg:mb-2">Total Players</span>
                     <div className="flex items-center justify-between">
@@ -393,7 +403,7 @@ const MonitoringScoreTournament = () => {
                   else if (viewMode === 'detailed') setViewMode('detailed_par');
                   else setViewMode('summary');
                 }}
-                className="w-full py-4 bg-[#2b5ba4] hover:bg-[#3a6bb8] text-white rounded-[16px] text-sm font-black uppercase tracking-[0.2em] transition-all border border-white/10 active:scale-95 shadow-lg"
+                className={`w-full ${compactSidebar ? 'py-3 text-xs tracking-[0.12em]' : 'py-4 text-sm tracking-[0.2em]'} bg-[#2b5ba4] hover:bg-[#3a6bb8] text-white rounded-[16px] font-black uppercase transition-all border border-white/10 active:scale-95 shadow-lg`}
               >
                 {viewMode === 'summary' ? 'DETAILED SCORE' : viewMode === 'detailed' ? 'DETAILED PAR' : 'SUMMARY SCORE'}
               </button>
@@ -426,7 +436,9 @@ const MonitoringScoreTournament = () => {
                   <span className="w-12 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest">Rank</span>
                   <span className="flex-1 text-[10px] font-black text-white/70 uppercase tracking-widest min-w-[120px]">Player</span>
                   <span className="w-24 md:w-32 lg:w-40 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Score (To Par)</span>
-                  <span className="w-24 md:w-32 lg:w-40 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Total Score (Gross)</span>
+                  <span className="w-14 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">F9</span>
+                  <span className="w-14 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">B9</span>
+                  <span className="w-20 md:w-24 lg:w-32 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Total (Gross)</span>
                   <span className="w-16 md:w-20 lg:w-24 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Hole</span>
                 </div>
 
@@ -481,8 +493,18 @@ const MonitoringScoreTournament = () => {
                     </span>
                   </div>
 
-                  <div className="w-24 md:w-32 lg:w-40 flex flex-col items-center">
-                    <span className={`text-2xl font-black italic tracking-tighter ${player.isOut ? 'text-orange-400/30' : 'text-white'}`}>
+                  <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                    <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                      {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).front)}
+                    </span>
+                  </div>
+                  <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                    <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                      {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).back)}
+                    </span>
+                  </div>
+                  <div className="w-20 md:w-24 lg:w-32 flex flex-col items-center">
+                    <span className={`text-2xl font-black italic tracking-tighter ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
                       {player.isOut ? '-' : getTotalScore(player)}
                     </span>
                   </div>
@@ -542,8 +564,18 @@ const MonitoringScoreTournament = () => {
                           </span>
                         </div>
 
-                        <div className="w-24 md:w-32 lg:w-40 flex flex-col items-center">
-                          <span className={`text-2xl font-black italic tracking-tighter ${player.isOut ? 'text-orange-400/30' : 'text-white'}`}>
+                        <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                          <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                            {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).front)}
+                          </span>
+                        </div>
+                        <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                          <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                            {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).back)}
+                          </span>
+                        </div>
+                        <div className="w-20 md:w-24 lg:w-32 flex flex-col items-center">
+                          <span className={`text-2xl font-black italic tracking-tighter ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
                             {player.isOut ? '-' : getTotalScore(player)}
                           </span>
                         </div>
@@ -623,12 +655,19 @@ const MonitoringScoreTournament = () => {
             <div className="flex-1 overflow-hidden flex flex-col">
               <div className="flex items-center px-4 md:px-6 lg:px-10 py-4 bg-[#14342d] border-b border-white/5 shadow-md z-30 shrink-0">
                 <span className="w-12 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest">Rank</span>
-                <span className="w-48 text-[10px] font-black text-white/70 uppercase tracking-widest">Player</span>
-                <div className="flex-1 flex justify-between px-4">
+                <span className="w-36 lg:w-44 text-[10px] font-black text-white/70 uppercase tracking-widest">Player</span>
+                <div className="flex-1 flex justify-between px-2">
                   {[...holeData.IN, ...holeData.OUT].map((hole, i) => (
-                    <div key={hole.num} className="flex flex-col items-center w-8">
-                      <span className="text-[10px] font-black text-white/70 uppercase">H{hole.num}</span>
-                    </div>
+                    <React.Fragment key={hole.num}>
+                      <div className="flex flex-col items-center w-8">
+                        <span className="text-xs font-black text-white/80 uppercase">{hole.num}</span>
+                      </div>
+                      {(i === 8 || i === 17) && (
+                        <div className="flex flex-col items-center w-10">
+                          <span className="text-[11px] font-black text-amber-300 uppercase tracking-wider">{i === 8 ? 'F9' : 'B9'}</span>
+                        </div>
+                      )}
+                    </React.Fragment>
                   ))}
                 </div>
                 <span className="w-16 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Gross</span>
@@ -650,25 +689,35 @@ const MonitoringScoreTournament = () => {
                         </span>
                       </div>
 
-                      <div className="w-48 flex items-center gap-2">
+                      <div className="w-36 lg:w-44 flex items-center gap-2 min-w-0">
                         <span className={`text-lg font-black uppercase italic tracking-tight truncate ${player.isOut ? 'text-orange-300/50 line-through decoration-orange-500/50' : 'text-white'}`}>
                           {player.name}
                         </span>
                       </div>
 
-                      <div className="flex-1 flex justify-between px-4">
+                      <div className="flex-1 flex justify-between px-2">
                         {[...holeData.IN, ...holeData.OUT].map((hole, i) => {
                           const scoreArray = i < 9 ? player.scores?.IN : player.scores?.OUT;
                           const scoreIdx = i < 9 ? i : i - 9;
                           const rawScore = scoreArray?.[scoreIdx];
                           const displayScore = (rawScore === 0 || rawScore === null) ? '-' : rawScore === 'OUT' ? 'NR' : (viewMode === 'detailed_par' ? (rawScore - hole.par > 0 ? `+${rawScore - hole.par}` : rawScore - hole.par === 0 ? '0' : rawScore - hole.par) : rawScore);
                           
+                          const nineSub = i === 8 || i === 17 ? nineSubtotal(player, i === 8 ? 'IN' : 'OUT') : null;
                           return (
-                            <div key={hole.num} className="w-8 flex justify-center">
-                              <span className={`text-lg font-black italic ${displayScore === '-' ? 'text-white/30' : (viewMode === 'detailed_par' && typeof displayScore === 'string' && displayScore.startsWith('+') ? 'text-[#3b82f6]' : viewMode === 'detailed_par' && typeof displayScore === 'number' && displayScore < 0 ? 'text-[#ff7b5a]' : 'text-white')}`}>
-                                {displayScore}
-                              </span>
-                            </div>
+                            <React.Fragment key={hole.num}>
+                              <div className="w-8 flex justify-center">
+                                <span className={`text-lg font-black italic ${displayScore === '-' ? 'text-white/30' : (viewMode === 'detailed_par' && typeof displayScore === 'string' && displayScore.startsWith('+') ? 'text-[#3b82f6]' : viewMode === 'detailed_par' && typeof displayScore === 'number' && displayScore < 0 ? 'text-[#ff7b5a]' : 'text-white')}`}>
+                                  {displayScore}
+                                </span>
+                              </div>
+                              {nineSub && (
+                                <div className="w-10 flex justify-center rounded-md bg-amber-400/10">
+                                  <span className="text-lg font-black italic text-amber-200 tabular-nums">
+                                    {player.isOut ? '-' : viewMode === 'detailed_par' ? nineSub.rel : nineSub.gross}
+                                  </span>
+                                </div>
+                              )}
+                            </React.Fragment>
                           );
                         })}
                       </div>

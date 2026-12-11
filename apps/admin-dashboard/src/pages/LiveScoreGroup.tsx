@@ -16,6 +16,7 @@ import {
   Monitor
 } from 'lucide-react';
 import LeaderboardModal from '../components/LeaderboardModal';
+import { ninesFromHoles, nineLabel } from '../lib/nines';
 
 const LiveScoreGroup = () => {
   const [groups, setGroups] = useState<any[]>([]);
@@ -94,6 +95,7 @@ const LiveScoreGroup = () => {
             name: e.name,
             flight: e.flight,
             total: e.gross,
+            nines: ninesFromHoles(e.holes),
             relative: e.isOut ? 'NR' : relStr(e.toPar),
             toPar: e.toPar,
             isOut: e.isOut,
@@ -268,7 +270,9 @@ const LiveScoreGroup = () => {
                           <tr>
                             <th className="px-6 py-3 text-left text-[9px] font-black uppercase tracking-widest text-slate-400">Player</th>
                             <th className="px-6 py-3 text-center text-[9px] font-black uppercase tracking-widest text-slate-400">Rel</th>
-                            <th className="px-6 py-3 text-center text-[9px] font-black uppercase tracking-widest text-slate-400">Str</th>
+                            <th className="px-3 py-3 text-center text-[9px] font-black uppercase tracking-widest text-slate-400">F9</th>
+                            <th className="px-3 py-3 text-center text-[9px] font-black uppercase tracking-widest text-slate-400">B9</th>
+                            <th className="px-6 py-3 text-center text-[9px] font-black uppercase tracking-widest text-slate-400">Total</th>
                             <th className="px-6 py-3 text-right text-[9px] font-black uppercase tracking-widest text-slate-400">Progress</th>
                           </tr>
                         </thead>
@@ -291,8 +295,10 @@ const LiveScoreGroup = () => {
                                   {player.relative}
                                 </span>
                               </td>
+                              <td className="px-3 py-4 text-center text-sm font-bold text-slate-500 tabular-nums">{nineLabel(player.nines?.front ?? null)}</td>
+                              <td className="px-3 py-4 text-center text-sm font-bold text-slate-500 tabular-nums">{nineLabel(player.nines?.back ?? null)}</td>
                               <td className="px-6 py-4 text-center">
-                                <span className="text-sm font-black text-slate-800 italic">{player.total}</span>
+                                <span className="text-sm font-black text-slate-800 italic">{player.holesPlayed ? player.total : '-'}</span>
                               </td>
                               <td className="px-6 py-4 text-right">
                                 <div className="inline-flex flex-col items-end gap-1.5">

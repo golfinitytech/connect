@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Trophy, Globe, Activity, Users, Calendar, Flag, TrendingUp, Crown, Clock, Lock, Maximize, Minimize } from 'lucide-react';
+import { ninesFromPlayer, nineLabel } from '../lib/nines';
 import ScoreInputModal from './ScoreInputModal';
 import api from '../services/api';
 import { BoardSkeleton, LiveSyncBadge, Spinner, useAsyncAction } from './ui/Loading';
+import { fullscreenElement, toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 
 interface LeaderboardModalProps {
   isOpen: boolean;
@@ -14,6 +16,9 @@ interface LeaderboardModalProps {
   defaultViewMode?: 'summary' | 'detailed';
   variant?: 'default' | 'marshal' | 'caddie';
 }
+
+// 9 holes + F9 subtotal + 9 holes + B9 subtotal
+const DETAIL_GRID = 'grid-cols-[repeat(9,minmax(0,1fr))_minmax(0,1.25fr)_repeat(9,minmax(0,1fr))_minmax(0,1.25fr)]';
 
 const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGroupCode, currentFlight, defaultViewMode, variant }: LeaderboardModalProps) => {
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -27,6 +32,8 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
   const [allPlayersData, setAllPlayersData] = useState<any[]>([]);
   const [expandedPlayerId, setExpandedPlayerId] = useState<string | number | null>(null);
   const [viewMode, setViewMode] = useState<'summary' | 'detailed' | 'detailed_par'>(defaultViewMode || 'summary');
+  // Detailed views need the width for 18 holes + subtotals: shrink the side panel there.
+  const compactSidebar = viewMode !== 'summary';
   const isMarshalVariant = variant === 'marshal';
   const [isMarshalModalOpen, setIsMarshalModalOpen] = useState(false);
   const [marshalPassword, setMarshalPassword] = useState('');
@@ -52,21 +59,11 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
     parValue?: number;
   } | null>(null);
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error(`Error attempting to enable fullscreen: ${err.message}`);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-      }
-    }
-  };
+  const toggleFullscreen = () => void requestFullscreenToggle();
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(!!fullscreenElement());
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -526,6 +523,23 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
     return calculatedTotal;
   };
 
+  // Front nine (scores.IN = holes 1-9) / back nine (scores.OUT = holes 10-18) subtotal for
+  // the detailed view: gross strokes and relative to par, confirmed holes only.
+  const nineSubtotal = (player: any, key: 'IN' | 'OUT') => {
+    let gross = 0;
+    let rel = 0;
+    let n = 0;
+    (player.scores?.[key] ?? []).forEach((v: any, idx: number) => {
+      const ok = player.approvals?.[key]?.[idx] || player.marshalEdited?.[key]?.[idx];
+      if (!ok || typeof v !== 'number' || v <= 0) return;
+      gross += v;
+      rel += v - (holeData[key][idx]?.par ?? 4);
+      n++;
+    });
+    if (!n) return { gross: '-', rel: '-' };
+    return { gross: String(gross), rel: rel > 0 ? `+${rel}` : rel === 0 ? 'E' : String(rel) };
+  };
+
   const getHoleProgress = (player: any) => {
     if (!player.scores) return 0;
     const inPlayed = player.scores.IN ? player.scores.IN.filter((s: any, idx: number) => {
@@ -627,7 +641,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
 
         <div className="flex flex-1 w-full h-full overflow-hidden relative z-10">
           {/* Sidebar Left - Orange Panel */}
-          <div className="w-[320px] px-4 py-4 md:px-5 lg:px-6 md:pb-6 lg:pb-8 md:pt-4 lg:pt-6 flex flex-col justify-between border-r border-white/10 bg-[#b85a29] shadow-2xl relative z-30 overflow-hidden hidden md:flex shrink-0">
+          <div className={`${compactSidebar ? 'w-[210px] lg:w-[230px] px-3 py-3 lg:px-4 lg:py-4' : 'w-[320px] px-4 py-4 md:px-5 lg:px-6 md:pb-6 lg:pb-8 md:pt-4 lg:pt-6'} transition-[width] duration-300 flex flex-col justify-between border-r border-white/10 bg-[#b85a29] shadow-2xl relative z-30 overflow-hidden hidden md:flex shrink-0`}>
             <div className="flex-1 min-h-0 relative z-10 flex flex-col">
               {isMarshalVariant ? (
                 <div className="flex flex-col h-full gap-3 lg:gap-4">
@@ -646,7 +660,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 lg:gap-2">
+                      <div className={`${compactSidebar ? 'hidden' : 'flex'} items-center gap-1.5 lg:gap-2`}>
                         <button type="button" className="w-6 h-6 lg:w-7 lg:h-7 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center">
                           <Globe size={12} className="text-white/80" />
                         </button>
@@ -761,7 +775,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 lg:gap-4 shrink-0">
+                  <div className={`grid ${compactSidebar ? 'grid-cols-1 gap-2' : 'grid-cols-2 gap-3 lg:gap-4'} shrink-0`}>
                     <div className="bg-white/10 p-3 lg:p-4 rounded-2xl border border-white/10 backdrop-blur-sm flex flex-col justify-center">
                       <span className="text-[9px] lg:text-[10px] font-black text-white/60 uppercase tracking-[0.2em] block mb-1.5 lg:mb-2">Total Players</span>
                       <div className="flex items-center justify-between">
@@ -788,17 +802,17 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                   <div className="flex items-center justify-between text-white shrink-0">
                     <div className="flex items-center gap-2 lg:gap-3">
                       <Activity size={16} className="text-white/80 lg:w-[18px] lg:h-[18px]" />
-                      <span className="text-[9px] lg:text-[10px] font-black uppercase tracking-[0.2em] leading-tight">TOURNAMENT<br/>INFO</span>
+                      <span className={`text-[9px] lg:text-[10px] font-black uppercase tracking-[0.2em] leading-tight ${compactSidebar ? 'hidden' : ''}`}>TOURNAMENT<br/>INFO</span>
                     </div>
                     <div className="flex items-center gap-2 bg-black/10 px-2.5 lg:px-3 py-1.5 rounded-xl border border-white/10">
                       <Clock size={12} className="text-white/60" />
-                      <span className="text-[9px] lg:text-[10px] font-black tabular-nums">
+                      <span className="text-[9px] lg:text-[10px] font-black tabular-nums whitespace-nowrap">
                         {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
                   </div>
                   
-                  <div className="relative flex-1 min-h-0 max-h-[280px] w-full flex flex-col justify-center">
+                  <div className={`relative flex-1 min-h-0 max-h-[280px] w-full flex-col justify-center ${compactSidebar ? 'hidden' : 'flex'}`}>
                     <div className="absolute inset-0 bg-white/10 backdrop-blur-sm rounded-3xl border border-white/20 flex flex-col items-center justify-center p-4 lg:p-6 text-center">
                       <div className="text-4xl lg:text-5xl font-black text-white italic mb-1 lg:mb-2 leading-tight">LIVE<br/>SCORE</div>
                       <div className="w-16 lg:w-20 h-1 bg-white/40 my-3 lg:my-4" />
@@ -829,7 +843,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 lg:gap-4">
+                    <div className={`grid ${compactSidebar ? 'grid-cols-1 gap-2' : 'grid-cols-2 gap-3 lg:gap-4'}`}>
                       <div className="bg-white/10 p-3 lg:p-4 rounded-2xl border border-white/10 backdrop-blur-sm flex flex-col justify-center">
                         <span className="text-[9px] lg:text-[11px] font-black text-white/60 uppercase tracking-[0.2em] block mb-1.5 lg:mb-2">Total Players</span>
                         <div className="flex items-center justify-between">
@@ -857,7 +871,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                   else if (viewMode === 'detailed') setViewMode('detailed_par');
                   else setViewMode('summary');
                 }}
-                className="w-full py-4 bg-[#2b5ba4] hover:bg-[#3a6bb8] text-white rounded-[16px] text-sm font-black uppercase tracking-[0.2em] transition-all border border-white/10 active:scale-95 shadow-lg"
+                className={`w-full ${compactSidebar ? 'py-3 text-xs tracking-[0.12em]' : 'py-4 text-sm tracking-[0.2em]'} bg-[#2b5ba4] hover:bg-[#3a6bb8] text-white rounded-[16px] font-black uppercase transition-all border border-white/10 active:scale-95 shadow-lg`}
               >
                 {isMarshalVariant
                   ? (viewMode === 'summary' ? 'DETAILED SCORE' : viewMode === 'detailed' ? 'DETAILED PAR' : 'SUMMARY SCORE')
@@ -866,7 +880,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
             </div>
             
             {/* Footer Text */}
-            {!isMarshalVariant && (
+            {!isMarshalVariant && !compactSidebar && (
               <div className="absolute -bottom-16 left-0 right-0 p-8 text-[#8c4015] text-[10px] leading-tight opacity-80 pointer-events-none">
                 The content of this presentation is considered confidential. If you wish<br/>to forward it to an unintended recipient, kindly proceed with confirmation.
               </div>
@@ -917,7 +931,9 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                     <span className="w-12 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest">Rank</span>
                     <span className="flex-1 text-[10px] font-black text-white/70 uppercase tracking-widest min-w-[120px]">Player</span>
                     <span className="w-24 md:w-32 lg:w-40 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Score (To Par)</span>
-                    <span className="w-24 md:w-32 lg:w-40 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Total Score (Gross)</span>
+                    <span className="w-14 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">F9</span>
+                    <span className="w-14 md:w-16 lg:w-20 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">B9</span>
+                    <span className="w-20 md:w-24 lg:w-32 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Total (Gross)</span>
                     <span className="w-16 md:w-20 lg:w-24 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Hole</span>
                   </div>
 
@@ -975,7 +991,17 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                         </span>
                       </div>
 
-                      <div className="w-24 md:w-32 lg:w-40 flex flex-col items-center">
+                      <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                        <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                          {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).front)}
+                        </span>
+                      </div>
+                      <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                        <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                          {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).back)}
+                        </span>
+                      </div>
+                      <div className="w-20 md:w-24 lg:w-32 flex flex-col items-center">
                         <span className={`text-2xl font-black italic tracking-tighter ${player.isOut ? 'text-orange-400/30' : 'text-white'}`}>
                           {player.isOut ? '-' : getTotalScore(player)}
                         </span>
@@ -1139,7 +1165,17 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                         </span>
                       </div>
 
-                      <div className="w-24 md:w-32 lg:w-40 flex flex-col items-center">
+                      <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                        <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                          {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).front)}
+                        </span>
+                      </div>
+                      <div className="w-14 md:w-16 lg:w-20 flex flex-col items-center">
+                        <span className={`text-xl font-black italic tracking-tighter tabular-nums ${player.isOut ? 'text-orange-400/30' : 'text-white/70'}`}>
+                          {player.isOut ? '-' : nineLabel(ninesFromPlayer(player).back)}
+                        </span>
+                      </div>
+                      <div className="w-20 md:w-24 lg:w-32 flex flex-col items-center">
                         <span className={`text-2xl font-black italic tracking-tighter ${player.isOut ? 'text-orange-400/30' : 'text-white'}`}>
                           {player.isOut ? '-' : getTotalScore(player)}
                         </span>
@@ -1310,14 +1346,18 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                 <div className="flex flex-col flex-1 overflow-hidden bg-[#0f2824]">
                   {/* Detailed Table Header */}
                   <div className="flex items-center px-4 md:px-6 py-3 bg-[#14342d] border-b border-white/5 shadow-md z-30 shrink-0 min-w-[700px]">
-                    <span className="w-8 text-[10px] font-black text-white/70 uppercase tracking-widest text-center">Rank</span>
-                    <span className="w-32 md:w-48 lg:w-56 text-[10px] font-black text-white/70 uppercase tracking-widest pl-2">Player</span>
-                    <div className="flex-1 grid grid-cols-[repeat(18,minmax(0,1fr))] gap-0.5">
+                    <span className="w-8 text-[11px] font-black text-white/70 uppercase tracking-widest text-center">#</span>
+                    <span className="w-28 md:w-36 lg:w-44 text-[11px] font-black text-white/70 uppercase tracking-widest pl-2">Player</span>
+                    <div className={`flex-1 grid ${DETAIL_GRID} gap-0.5`}>
                       {Array.from({length: 18}).map((_, i) => (
-                        <span key={i} className="text-[10px] font-black text-white/70 text-center uppercase">{i+1}</span>
+                        <React.Fragment key={i}>
+                          <span className="text-sm font-black text-white/80 text-center">{i+1}</span>
+                          {i === 8 && <span className="text-[11px] font-black text-amber-300 text-center uppercase tracking-wider self-center">F9</span>}
+                          {i === 17 && <span className="text-[11px] font-black text-amber-300 text-center uppercase tracking-wider self-center">B9</span>}
+                        </React.Fragment>
                       ))}
                     </div>
-                    <span className="w-12 md:w-16 text-[10px] font-black text-[#ff7b5a] uppercase tracking-widest text-center">Tot</span>
+                    <span className="w-14 md:w-16 text-[11px] font-black text-[#ff7b5a] uppercase tracking-widest text-center">Tot</span>
                   </div>
                   
                   {/* Detailed Table Body */}
@@ -1337,7 +1377,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                           </span>
                         </div>
                         
-                        <div className="w-32 md:w-48 lg:w-56 flex items-center gap-2 px-2">
+                        <div className="w-28 md:w-36 lg:w-44 flex items-center gap-2 px-2 min-w-0">
                           <span className={`text-sm font-black uppercase italic tracking-tight truncate ${player.isOut ? 'text-orange-300/50 line-through decoration-orange-500/50' : 'text-white'}`}>
                             {player.name}
                           </span>
@@ -1353,7 +1393,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                           )}
                         </div>
                         
-                        <div className="flex-1 grid grid-cols-[repeat(18,minmax(0,1fr))] gap-0.5">
+                        <div className={`flex-1 grid ${DETAIL_GRID} gap-0.5`}>
                           {[...holeData.IN, ...holeData.OUT].map((hole, i) => {
                             const scoreArray = i < 9 ? player.scores?.IN : player.scores?.OUT;
                             const scoreIdx = i < 9 ? i : i - 9;
@@ -1397,26 +1437,35 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                       ? (cellColorClass ? 'hover:brightness-110 cursor-pointer' : 'hover:bg-white/10 cursor-pointer')
                       : 'cursor-default';
                             
+                            const nineSub = i === 8 || i === 17 ? nineSubtotal(player, i === 8 ? 'IN' : 'OUT') : null;
                             return (
-                              <button
-                                key={i}
-                                type="button"
-                                onClick={() => {
-                                  if (!isMarshalVariant) return;
-                                  openMarshalAuth(player, hole.num, rawScore ?? null, hole.par);
-                                }}
-                                className={`flex justify-center items-center rounded-sm transition-colors ${hoverClass} ${cellColorClass}`}
-                              >
-                                <span className={`text-[12px] font-black italic leading-none ${textColorClass}`}>
-                                  {displayScore}
-                                </span>
-                              </button>
+                              <React.Fragment key={i}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!isMarshalVariant) return;
+                                    openMarshalAuth(player, hole.num, rawScore ?? null, hole.par);
+                                  }}
+                                  className={`flex justify-center items-center rounded-md py-1.5 transition-colors ${hoverClass} ${cellColorClass}`}
+                                >
+                                  <span className={`text-base lg:text-lg font-black italic leading-none tabular-nums ${textColorClass}`}>
+                                    {displayScore}
+                                  </span>
+                                </button>
+                                {nineSub && (
+                                  <div className="flex justify-center items-center rounded-md bg-amber-400/10 ring-1 ring-amber-400/20">
+                                    <span className="text-base lg:text-lg font-black italic leading-none tabular-nums text-amber-200">
+                                      {player.isOut ? '-' : viewMode === 'detailed_par' ? nineSub.rel : nineSub.gross}
+                                    </span>
+                                  </div>
+                                )}
+                              </React.Fragment>
                             );
                           })}
                         </div>
                         
-                        <div className="w-12 md:w-16 flex justify-center items-center pl-2">
-                          <span className={`text-lg font-black italic ${player.isOut ? 'text-orange-400/30' : 'text-[#ff7b5a]'}`}>
+                        <div className="w-14 md:w-16 flex justify-center items-center pl-2">
+                          <span className={`text-xl font-black italic ${player.isOut ? 'text-orange-400/30' : 'text-[#ff7b5a]'}`}>
                             {player.isOut ? '-' : viewMode === 'detailed_par' ? player.displayRelativeScore : getTotalScore(player)}
                           </span>
                         </div>

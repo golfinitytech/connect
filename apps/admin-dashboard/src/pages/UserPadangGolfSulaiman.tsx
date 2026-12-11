@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight, Home, MapPin, Maximize, Minimize } from 'lucide-react';
 import GPSInstructionModal from '../components/GPSInstructionModal';
+import { fullscreenElement, toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 
 const UserPadangGolfSulaiman = () => {
   const navigate = useNavigate();
@@ -10,21 +11,11 @@ const UserPadangGolfSulaiman = () => {
   const [isInstructionOpen, setIsInstructionOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const toggleFullScreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error(`Error attempting to enable fullscreen: ${err.message}`);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-      }
-    }
-  };
+  const toggleFullScreen = () => void requestFullscreenToggle();
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(!!fullscreenElement());
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);

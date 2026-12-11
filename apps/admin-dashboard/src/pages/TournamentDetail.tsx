@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
-import { ArrowLeft, Copy, ExternalLink, Flag, QrCode, Trophy, Users } from 'lucide-react';
+import { ArrowLeft, Copy, Eye, EyeOff, ExternalLink, Flag, QrCode, ShieldCheck, Trophy, Users } from 'lucide-react';
 import api from '../services/api';
 import LeaderboardTable from '../components/LeaderboardTable';
 import type { BoardEntry } from '../components/LeaderboardTable';
@@ -17,6 +17,9 @@ const TournamentDetail = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [marshalPin, setMarshalPin] = useState<string | null>(null);
+  const [showPin, setShowPin] = useState(false);
+  const [pinCopied, setPinCopied] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -25,6 +28,11 @@ const TournamentDetail = () => {
         const [tRes, bRes] = await Promise.all([api.get(`/tournaments/${id}`), api.get(`/tournaments/${id}/leaderboard`)]);
         setT(tRes.data);
         setEntries(bRes.data?.entries ?? []);
+        // Separate request: the PIN is never part of the normal tournament payload.
+        api
+          .get(`/tournaments/${id}/marshal-pin`, { silent: true })
+          .then((r) => setMarshalPin(r.data?.marshalPin ?? null))
+          .catch(() => setMarshalPin(null));
       } catch (e: any) {
         setError(e?.response?.status === 404 ? 'Turnamen tidak ditemukan.' : 'Gagal memuat detail turnamen.');
       } finally {
@@ -56,6 +64,17 @@ const TournamentDetail = () => {
     }
   };
 
+  const copyPin = async () => {
+    if (!marshalPin) return;
+    try {
+      await navigator.clipboard.writeText(marshalPin);
+      setPinCopied(true);
+      window.setTimeout(() => setPinCopied(false), 2000);
+    } catch {
+      setShowPin(true);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50/50 text-slate-900 p-4 md:p-8 font-sans">
       <div className="max-w-6xl mx-auto space-y-6">
@@ -81,6 +100,25 @@ const TournamentDetail = () => {
               Kelola Pemain
             </button>
           )}
+        </div>
+
+        {/* Marshal code */}
+        <div className="bg-white rounded-[24px] border border-slate-200 shadow-sm p-6 flex flex-col sm:flex-row gap-4 sm:items-center justify-between">
+          <div className="space-y-1">
+            <h2 className="text-sm font-black uppercase tracking-widest text-slate-700 flex items-center gap-2"><ShieldCheck size={16} className="text-orange-500" /> Kode Marshal</h2>
+            <p className="text-xs font-medium text-slate-500">PIN untuk marshal di tablet: edit skor yang sudah dikonfirmasi, mengaktifkan pemain NR, dan membuka kunci flight. Jangan dibagikan ke caddie atau pemain.</p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="min-w-[120px] text-center rounded-xl bg-orange-50 border border-orange-200 px-4 py-2 text-2xl font-black tracking-[0.4em] text-orange-700 tabular-nums">
+              {marshalPin ? (showPin ? marshalPin : '••••') : '-'}
+            </span>
+            <button type="button" disabled={!marshalPin} onClick={() => setShowPin((v) => !v)} aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'} className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-40">
+              {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+            <button type="button" disabled={!marshalPin} onClick={copyPin} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-[11px] font-black uppercase tracking-widest disabled:opacity-40">
+              <Copy size={13} /> {pinCopied ? 'Tersalin' : 'Salin'}
+            </button>
+          </div>
         </div>
 
         {/* Public live score */}

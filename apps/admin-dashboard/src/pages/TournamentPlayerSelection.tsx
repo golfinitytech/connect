@@ -15,6 +15,7 @@ import {
   Minimize,
   ShieldAlert
 } from 'lucide-react';
+import { fullscreenElement, toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 
 const TournamentPlayerSelection = () => {
   const navigate = useNavigate();
@@ -35,21 +36,11 @@ const TournamentPlayerSelection = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error(`Error attempting to enable fullscreen: ${err.message}`);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-      }
-    }
-  };
+  const toggleFullscreen = () => void requestFullscreenToggle();
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(!!fullscreenElement());
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);

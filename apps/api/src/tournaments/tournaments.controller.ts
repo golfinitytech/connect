@@ -195,6 +195,12 @@ export class TournamentsController {
     return this.tournamentsService.marshalEdit(id, dto);
   }
 
+  /** Admin detail page only: the marshal PIN is never part of the normal tournament payload. */
+  @Get(':id/marshal-pin')
+  marshalPin(@Param('id') id: string) {
+    return this.tournamentsService.getMarshalPin(id);
+  }
+
   @Post(':id/marshal/verify')
   verifyMarshal(@Param('id') id: string, @Body() dto: VerifyMarshalDto) {
     return this.tournamentsService.verifyMarshal(id, dto.marshalPin);
