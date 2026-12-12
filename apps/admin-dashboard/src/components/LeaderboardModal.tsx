@@ -768,7 +768,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                         <option value="Overall">1. All Players</option>
                         {!isMarshalVariant && currentGroupCode && <option value="OwnFlight">2. Own Flight</option>}
                         {flightOptions.map((f, i) => (
-                          <option key={f} value={`Flight${f}`}>{i + 3}. Flight {f}</option>
+                          <option key={f} value={`Flight${f}`}>{i + (!isMarshalVariant && currentGroupCode ? 3 : 2)}. Flight {f}</option>
                         ))}
                       </select>
                       <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
@@ -836,7 +836,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                           <option value="Overall">1. All Players</option>
                           {!isMarshalVariant && currentGroupCode && <option value="OwnFlight">2. Own Flight</option>}
                           {flightOptions.map((f, i) => (
-                            <option key={f} value={`Flight${f}`}>{i + 3}. Flight {f}</option>
+                            <option key={f} value={`Flight${f}`}>{i + (!isMarshalVariant && currentGroupCode ? 3 : 2)}. Flight {f}</option>
                           ))}
                         </select>
                         <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
