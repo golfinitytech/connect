@@ -45,6 +45,7 @@ export const DEFAULT_GROUPING_RULES: GroupingRules = {
     { id: 'A', label: 'Flight A', minHcp: 1, maxHcp: 13, pool: 1 },
     { id: 'B', label: 'Flight B', minHcp: 14, maxHcp: 21, pool: 1 },
     { id: 'C', label: 'Flight C', minHcp: 22, maxHcp: 28, pool: 2 },
+    { id: 'D', label: 'Flight D', minHcp: 29, maxHcp: 54, pool: 2 },
   ],
   minPerGroup: 2,
   maxPerGroup: 4,
@@ -283,13 +284,26 @@ export function autoGroup<P extends { name?: string; handicap?: unknown }>(
 
 const STORAGE_KEY = 'tournament_grouping_rules_v1';
 
+/**
+ * Rules saved before Flight D existed stop at HCP 28, so HCP 29+ fell into the last flight.
+ * Add Flight D (HCP above the current top, up to 54, same pool as the top flight) unless the
+ * admin already covers that range or has a D.
+ */
+function withFlightD(rules: GroupingRules): GroupingRules {
+  const flights = sortedFlights(rules);
+  if (!flights.length || flights.some((f) => f.id.toUpperCase() === 'D')) return rules;
+  const top = flights[flights.length - 1];
+  if (top.maxHcp >= 50) return rules;
+  return { ...rules, flights: [...rules.flights, { id: 'D', label: 'Flight D', minHcp: top.maxHcp + 1, maxHcp: 54, pool: top.pool }] };
+}
+
 export function loadGroupingRules(): GroupingRules {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_GROUPING_RULES;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed?.flights)) return DEFAULT_GROUPING_RULES;
-    return { ...DEFAULT_GROUPING_RULES, ...parsed };
+    return withFlightD({ ...DEFAULT_GROUPING_RULES, ...parsed });
   } catch {
     return DEFAULT_GROUPING_RULES;
   }

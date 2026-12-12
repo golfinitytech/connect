@@ -17,6 +17,9 @@ interface LeaderboardModalProps {
   variant?: 'default' | 'marshal' | 'caddie';
 }
 
+/** 'FlightA', 'FlightD', ...: one flight category (not 'OwnFlight'). */
+const isCategoryFilter = (mode: string) => mode.startsWith('Flight') && mode.length > 6 && mode !== 'OwnFlight';
+
 // 9 holes + F9 subtotal + 9 holes + B9 subtotal
 const DETAIL_GRID = 'grid-cols-[repeat(9,minmax(0,1fr))_minmax(0,1.25fr)_repeat(9,minmax(0,1fr))_minmax(0,1.25fr)]';
 
@@ -553,13 +556,14 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
     return inPlayed + outPlayed;
   };
 
+  // Flight categories present in the data (A, B, C, D, ...), not a fixed list.
+  const flightOptions = [...new Set(allPlayersData.map((p: any) => String(p.flightType || '')).filter(Boolean))].sort();
+
   const filteredPlayers = allPlayersData.filter(p => {
     if (filterMode === 'OwnFlight') {
       return p.groupCode === currentGroupCode;
     }
-    if (filterMode === 'FlightA') return p.flightType === 'A';
-    if (filterMode === 'FlightB') return p.flightType === 'B';
-    if (filterMode === 'FlightC') return p.flightType === 'C';
+    if (isCategoryFilter(filterMode)) return p.flightType === filterMode.slice(6);
     return true; // Overall
   });
 
@@ -619,7 +623,7 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
   const rankLabel = (player: any, idx: number) => {
     const e = serverBoard?.byPlayer?.[player.id];
     if (e) {
-      const isCategory = filterMode === 'FlightA' || filterMode === 'FlightB' || filterMode === 'FlightC';
+      const isCategory = isCategoryFilter(filterMode);
       return isCategory ? e.categoryPositionLabel : e.positionLabel;
     }
     return player.isOut ? '-' : idx + 1;
@@ -763,9 +767,9 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                       >
                         <option value="Overall">1. All Players</option>
                         {!isMarshalVariant && currentGroupCode && <option value="OwnFlight">2. Own Flight</option>}
-                        <option value="FlightA">3. Flight A</option>
-                        <option value="FlightB">4. Flight B</option>
-                        <option value="FlightC">5. Flight C</option>
+                        {flightOptions.map((f, i) => (
+                          <option key={f} value={`Flight${f}`}>{i + 3}. Flight {f}</option>
+                        ))}
                       </select>
                       <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
                         <svg width="10" height="6" viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" className="lg:w-3 lg:h-2">
@@ -831,9 +835,9 @@ const LeaderboardModal = ({ isOpen, onClose, tournamentName, players, currentGro
                         >
                           <option value="Overall">1. All Players</option>
                           {!isMarshalVariant && currentGroupCode && <option value="OwnFlight">2. Own Flight</option>}
-                          <option value="FlightA">3. Flight A</option>
-                          <option value="FlightB">4. Flight B</option>
-                          <option value="FlightC">5. Flight C</option>
+                          {flightOptions.map((f, i) => (
+                            <option key={f} value={`Flight${f}`}>{i + 3}. Flight {f}</option>
+                          ))}
                         </select>
                         <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
                           <svg width="10" height="6" viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" className="lg:w-3 lg:h-2">

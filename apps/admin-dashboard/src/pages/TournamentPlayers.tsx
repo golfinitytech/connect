@@ -745,10 +745,13 @@ const TournamentPlayers = () => {
         .filter(Boolean) as any[];
 
       const flightsInGroup = groupPlayers.map(p => (p?.flight || '').toString().toUpperCase()).filter(Boolean);
-      const hasC = flightsInGroup.includes('C');
-      const uniqueFlights = Array.from(new Set(flightsInGroup));
-      if (hasC && uniqueFlights.length > 1) {
-        alert(`FLIGHT ${i + 1} tidak boleh mencampur Flight C dengan Flight A/B.`);
+      // Flights may only share a group when they are in the same mix pool of the grouping
+      // rules (default: A+B together, C+D together).
+      const poolOf = (f: string) => groupingRules.flights.find((r) => r.id.toUpperCase() === f)?.pool;
+      const pools = new Set(flightsInGroup.map(poolOf).filter((p) => p !== undefined));
+      if (pools.size > 1) {
+        const byPool = Array.from(new Set(flightsInGroup)).join(', ');
+        alert(`FLIGHT ${i + 1} mencampur flight dari kelompok berbeda (${byPool}). Cek aturan "kelompok campur" di Grouping Rules.`);
         return;
       }
 
@@ -1655,9 +1658,9 @@ const TournamentPlayers = () => {
                     className="bg-white border border-slate-200 rounded-2xl px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all font-black text-[11px] uppercase tracking-widest text-slate-700"
                   >
                     <option value="ALL">All</option>
-                    <option value="A">Flight A</option>
-                    <option value="B">Flight B</option>
-                    <option value="C">Flight C</option>
+                    {sortedFlights(groupingRules).map((f) => (
+                      <option key={f.id} value={f.id}>{f.label}</option>
+                    ))}
                   </select>
                 </div>
 

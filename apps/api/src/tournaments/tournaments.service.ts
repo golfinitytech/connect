@@ -38,6 +38,7 @@ function publicTournament<T extends { marshalPin?: string | null }>(t: T) {
 function flightFromHandicap(hcp: number) {
   if (hcp >= 1 && hcp <= 13) return 'A';
   if (hcp >= 14 && hcp <= 21) return 'B';
+  if (hcp >= 29) return 'D';
   return 'C';
 }
 

@@ -9,6 +9,9 @@ import { toggleFullscreen as requestFullscreenToggle } from '../lib/fullscreen';
 const isConfirmed = (player: any, nine: 'IN' | 'OUT', idx: number) =>
   !!(player?.approvals?.[nine]?.[idx] || player?.marshalEdited?.[nine]?.[idx]);
 
+/** 'FlightA', 'FlightD', ...: one flight category (not the own-flight 'Flight' mode). */
+const isCategoryFilter = (mode: string) => mode.startsWith('Flight') && mode.length > 6;
+
 const MonitoringScoreTournament = () => {
   const [currentTime, setCurrentTime] = useState(new Date());
   // TV screen: never cover the board. `boardLoaded` only gates the empty-state skeleton;
@@ -16,7 +19,7 @@ const MonitoringScoreTournament = () => {
   const [boardLoaded, setBoardLoaded] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<Date | null>(null);
   const [syncFailing, setSyncFailing] = useState(false);
-  const [filterMode, setFilterMode] = useState<'Group' | 'Flight' | 'Overall' | 'FlightA' | 'FlightB' | 'FlightC'>('Overall');
+  const [filterMode, setFilterMode] = useState<string>('Overall');
   const [serverBoard, setServerBoard] = useState<{ pars: number[]; byPlayer: Record<string, any>; order: Record<string, number> } | null>(null);
   const [allPlayersData, setAllPlayersData] = useState<any[]>([]);
   const [expandedPlayerId, setExpandedPlayerId] = useState<string | number | null>(null);
@@ -237,10 +240,11 @@ const MonitoringScoreTournament = () => {
     return inOut || outOut;
   };
 
+  // Flight categories present in the data (A, B, C, D, ...), not a fixed list.
+  const flightOptions = [...new Set(allPlayersData.map((p: any) => String(p.flightType || '')).filter(Boolean))].sort();
+
   const filteredPlayers = allPlayersData.filter(p => {
-    if (filterMode === 'FlightA') return p.flightType === 'A';
-    if (filterMode === 'FlightB') return p.flightType === 'B';
-    if (filterMode === 'FlightC') return p.flightType === 'C';
+    if (isCategoryFilter(filterMode)) return p.flightType === filterMode.slice(6);
     if (filterMode === 'Group') return p.groupCode === currentGroupCode;
     if (filterMode === 'Flight') {
       const myFlight = allPlayersData.find(ap => ap.groupCode === currentGroupCode)?.flightType;
@@ -319,7 +323,7 @@ const MonitoringScoreTournament = () => {
 
   const rankLabel = (player: any, idx: number) => {
     const e = serverBoard?.byPlayer?.[player.id];
-    if (e) return ['FlightA', 'FlightB', 'FlightC', 'Flight'].includes(filterMode) ? e.categoryPositionLabel : e.positionLabel;
+    if (e) return (filterMode === 'Flight' || isCategoryFilter(filterMode)) ? e.categoryPositionLabel : e.positionLabel;
     return player.isOut ? '-' : idx + 1;
   };
   return (
@@ -365,9 +369,9 @@ const MonitoringScoreTournament = () => {
                       className="w-full bg-black/40 text-white/90 border border-white/20 rounded-xl py-2.5 lg:py-3 px-3 lg:px-4 outline-none focus:border-[#ff7b5a] transition-all appearance-none font-bold text-xs lg:text-sm cursor-pointer hover:bg-black/60"
                     >
                       <option value="Overall">1. All Players</option>
-                      <option value="FlightA">2. Flight A</option>
-                      <option value="FlightB">3. Flight B</option>
-                      <option value="FlightC">4. Flight C</option>
+                      {flightOptions.map((f, i) => (
+                        <option key={f} value={`Flight${f}`}>{i + 2}. Flight {f}</option>
+                      ))}
                     </select>
                     <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
                       <svg width="10" height="6" viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg" className="lg:w-3 lg:h-2">
