@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
-import { ArrowLeft, Copy, Eye, EyeOff, ExternalLink, Flag, QrCode, ShieldCheck, Trophy, Users } from 'lucide-react';
+import { ArrowLeft, Copy, Eye, EyeOff, ExternalLink, FileSpreadsheet, Flag, QrCode, ShieldCheck, Trophy, Users } from 'lucide-react';
 import api from '../services/api';
 import LeaderboardTable from '../components/LeaderboardTable';
 import type { BoardEntry } from '../components/LeaderboardTable';
-import { PageLoader } from '../components/ui/Loading';
+import { PageLoader, Spinner, useAsyncAction } from '../components/ui/Loading';
+import { exportScoresToExcel } from '../lib/exportScores';
 import { publicLiveScoreUrl } from '../lib/links';
 
 /** Admin view of one tournament (active or archived), opened from List Tournament. */
@@ -18,6 +19,17 @@ const TournamentDetail = () => {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [marshalPin, setMarshalPin] = useState<string | null>(null);
+  // Export always fetches the latest leaderboard, so the file matches the moment of export.
+  const { run: exportExcel, pending: exporting } = useAsyncAction(async () => {
+    if (!id) return;
+    try {
+      const res = await api.get(`/tournaments/${id}/leaderboard`);
+      setEntries(res.data?.entries ?? []);
+      await exportScoresToExcel(res.data.tournament, res.data.entries ?? []);
+    } catch (err: any) {
+      alert(`Gagal export Excel: ${err?.response?.data?.message || err?.message || 'periksa koneksi'}`);
+    }
+  });
   const [showPin, setShowPin] = useState(false);
   const [pinCopied, setPinCopied] = useState(false);
 
@@ -143,7 +155,18 @@ const TournamentDetail = () => {
 
         {/* Leaderboard */}
         <div className="bg-white rounded-[24px] border border-slate-200 shadow-sm p-6 space-y-4">
-          <h2 className="text-sm font-black uppercase tracking-widest text-slate-700 flex items-center gap-2"><Trophy size={16} className="text-amber-500" /> Leaderboard</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-black uppercase tracking-widest text-slate-700 flex items-center gap-2"><Trophy size={16} className="text-amber-500" /> Leaderboard</h2>
+            <button
+              type="button"
+              onClick={() => exportExcel()}
+              disabled={exporting}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-black uppercase tracking-widest"
+            >
+              {exporting ? <Spinner size={14} /> : <FileSpreadsheet size={14} />}
+              {exporting ? 'Menyiapkan file...' : 'Export Excel'}
+            </button>
+          </div>
           <LeaderboardTable entries={entries} />
         </div>
 
