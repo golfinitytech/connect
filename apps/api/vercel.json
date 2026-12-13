@@ -3,6 +3,7 @@
   "framework": null,
   "installCommand": "cd ../.. && npm ci",
   "buildCommand": "npm run prisma:generate && npm run build",
+  "ignoreCommand": "git diff --quiet ${VERCEL_GIT_PREVIOUS_SHA:-HEAD^} HEAD -- . ':(exclude)vercel.json'",
   "outputDirectory": "public",
   "regions": ["sin1"],
   "functions": {
